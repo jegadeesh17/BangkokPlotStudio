@@ -1,0 +1,24 @@
+# secrets
+.env
+.env.*
+!.env.example
+
+# dependencies and builds
+node_modules/
+dist/
+build/
+.vercel/
+__pycache__/
+.venv/
+
+# local agent config (not part of the build)
+.mcp.json
+.claude/
+
+# private working notes and exported transcripts (submitted through the server, never committed)
+notes/
+transcripts/
+
+# OS / editor
+.DS_Store
+Thumbs.db
