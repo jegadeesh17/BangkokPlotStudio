@@ -81,23 +81,21 @@ export function computeEnvelope(ctx: PlanContext, spec: RegimeSpec): EnvelopeGeo
   const steps: EnvelopeStep[] = [];
   const insetArea = ctx.ops.area(inset);
   const insetMin = distanceRange(inset, line)?.min ?? 0;
-  let previous: Shape = inset;
-  let previousArea = insetArea;
   for (let k = 1; k <= spec.maxSteps; k++) {
     const c = stepStartDistanceM(k, w);
     let footprint: Shape;
     let area: number;
     if (c <= insetMin) {
-      footprint = previous;
-      area = previousArea;
+      footprint = inset;
+      area = insetArea;
     } else {
-      footprint = ctx.ops.intersection(previous, ctx.ops.halfPlane(line.origin, line.normal, c));
+      // Always cut the inset itself, never the previous step: the half-planes nest, so the steps nest anyway, and each
+      // cut then rounds its new corners to the millimetre grid once instead of compounding on a long sliver (AC-85).
+      footprint = ctx.ops.intersection(inset, ctx.ops.halfPlane(line.origin, line.normal, c));
       area = ctx.ops.area(footprint);
     }
     if (area < MIN_BUILDABLE_AREA_M2) break;
     steps.push({ k, footprint, areaM2: area });
-    previous = footprint;
-    previousArea = area;
   }
   return { spec, inset, steps, buildable: steps.length > 0 };
 }

@@ -1,5 +1,6 @@
 // Helpers for tests: plots are written in metres and converted to longitude/latitude with the inverse projection.
 import { createPlane } from './geo/local-plane';
+import { pointInRing, segmentSegmentDistance } from './geo/kernel';
 import type { BuildingType, EvaluateInput, EvaluateResult, LngLat, MultiPolygon, RoadInput, Ring } from './types';
 import { evaluate } from './evaluate';
 
@@ -80,3 +81,92 @@ export function expectOk(result: EvaluateResult): Extract<EvaluateResult, { stat
   if (result.status !== 'ok') throw new Error(`expected status ok, got ${result.status}: ${JSON.stringify(result)}`);
   return result;
 }
+
+/** The plane the engine measures a plot in: centred on the plot's bounding box. */
+export function planeOfPlot(plot: Ring) {
+  const lngs = plot.map((p) => p[0]);
+  const lats = plot.map((p) => p[1]);
+  return createPlane([(Math.min(...lngs) + Math.max(...lngs)) / 2, (Math.min(...lats) + Math.max(...lats)) / 2]);
+}
+
+/**
+ * How a result footprint sits in its plot, measured in the engine's plane: the smallest distance between any
+ * footprint edge and any plot edge (segment to segment, so a corner that pokes at an edge is caught), and whether every
+ * footprint vertex lies inside the plot. `minClearanceM` is Infinity for an empty footprint.
+ */
+export function footprintClearance(plot: Ring, mp: MultiPolygon): { minClearanceM: number; allInside: boolean } {
+  const plane = planeOfPlot(plot);
+  const outline = plot.map((p) => plane.toLocal(p));
+  let minClearanceM = Infinity;
+  let allInside = true;
+  for (const polygon of mp) {
+    for (const ring of polygon) {
+      const pts = ring.map((p) => plane.toLocal(p));
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i]!;
+        const b = pts[(i + 1) % pts.length]!;
+        if (!pointInRing(a, outline)) allInside = false;
+        for (let j = 0; j < outline.length; j++) {
+          minClearanceM = Math.min(minClearanceM, segmentSegmentDistance(a, b, outline[j]!, outline[(j + 1) % outline.length]!));
+        }
+      }
+    }
+  }
+  return { minClearanceM, allInside };
+}
+
+/** The setback each regime's footprints must keep from every plot edge, in metres (S3 and S12). */
+export const REGIME_SETBACK_M = { A: 3, B: 6 } as const;
+
+/** Throws when a result's envelope footprints (setback outline and every block) leave the plot or crowd an edge (AC-85). */
+export function expectSetbacksHold(plot: Ring, result: Extract<EvaluateResult, { status: 'ok' }>): void {
+  for (const id of ['A', 'B'] as const) {
+    const envelope = result.regimes[id].envelope;
+    const footprints = [envelope.setbackOutline, ...envelope.blocks.map((b) => b.footprint)];
+    for (const footprint of footprints) {
+      const { minClearanceM, allInside } = footprintClearance(plot, footprint);
+      if (!allInside) throw new Error(`regime ${id}: a footprint vertex lies outside the plot`);
+      if (minClearanceM < REGIME_SETBACK_M[id] - 0.01) {
+        throw new Error(`regime ${id}: footprint is ${minClearanceM.toFixed(4)} m from a plot edge, setback is ${REGIME_SETBACK_M[id]} m`);
+      }
+    }
+  }
+}
+
+export interface AwkwardPlot {
+  name: string;
+  plot: Ring;
+  roads: RoadInput[];
+}
+
+const DEG = Math.PI / 180;
+/** Half the base width of a spike that is 100 m long and 1 degree across. */
+const SPIKE_HALF_BASE_M = 100 * Math.tan(0.5 * DEG);
+
+/** The awkward plots of AC-83 to AC-85, each with a road on its first edge. */
+export const AWKWARD_PLOTS: readonly AwkwardPlot[] = [
+  // AC-83: 5 m x 400 m, the 5 m side on a 12 m road.
+  { name: '5 m x 400 m strip', plot: rectangle(5, 400), roads: [{ edgeIndex: 0, widthM: 12 }] },
+  // AC-84: 14 m x 150 m, the 14 m side on a 12 m road.
+  { name: '14 m x 150 m strip', plot: rectangle(14, 150), roads: [{ edgeIndex: 0, widthM: 12 }] },
+  // AC-85: a triangle whose interior angle at the origin is 5 degrees.
+  {
+    name: '5 degree triangle',
+    plot: plotFromMetres(TEST_ORIGIN, [[0, 0], [200, 0], [150 * Math.cos(5 * DEG), 150 * Math.sin(5 * DEG)]]),
+    roads: [{ edgeIndex: 0, widthM: 12 }],
+  },
+  // AC-85: a 40 m square with a 100 m spike whose tip angle is 1 degree.
+  {
+    name: '1 degree spike',
+    plot: plotFromMetres(TEST_ORIGIN, [
+      [0, 0],
+      [40, 0],
+      [40, 20 - SPIKE_HALF_BASE_M],
+      [140, 20],
+      [40, 20 + SPIKE_HALF_BASE_M],
+      [40, 40],
+      [0, 40],
+    ]),
+    roads: [{ edgeIndex: 0, widthM: 12 }],
+  },
+];

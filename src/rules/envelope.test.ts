@@ -1,7 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { pointInRing } from './geo/kernel';
-import { TEST_ORIGIN, areaOfM2, boundsM, expectOk, plotFromMetres, rectangle, ringsM, run } from './test-helpers';
-import type { Envelope, EvaluateResult, RoadInput } from './types';
+import {
+  AWKWARD_PLOTS,
+  TEST_ORIGIN,
+  areaOfM2,
+  boundsM,
+  expectOk,
+  expectSetbacksHold,
+  footprintClearance,
+  plotFromMetres,
+  rectangle,
+  ringsM,
+  run,
+} from './test-helpers';
+import type { BuildingType, Envelope, EvaluateResult, Ring, RoadInput } from './types';
 
 const south = (widthM: number): RoadInput[] => [{ edgeIndex: 0, widthM }];
 
@@ -267,4 +279,127 @@ describe('AC-27: geometry follows its inputs', () => {
     const { A, B } = envelopes(run(rectangle(40, 50), south(12)));
     expect(areaOfM2(B.setbackOutline)).toBeLessThan(areaOfM2(A.setbackOutline));
   });
+});
+
+describe('sharp corners keep their setbacks (AC-85)', () => {
+  const types: BuildingType[] = ['condominium', 'office'];
+  const sharp = AWKWARD_PLOTS.filter((p) => p.name.includes('degree'));
+
+  it('the sharp plots are the 5 degree triangle and the 1 degree spike', () => {
+    expect(sharp.map((p) => p.name)).toEqual(['5 degree triangle', '1 degree spike']);
+  });
+
+  for (const awkward of sharp) {
+    for (const type of types) {
+      it(`AC-85: ${awkward.name} (${type}): no error, every footprint vertex inside the plot and at least the regime setback from every edge`, () => {
+        const result = expectOk(run(awkward.plot, awkward.roads, type));
+        expectSetbacksHold(awkward.plot, result);
+      });
+    }
+  }
+
+  it('AC-85: the 5 degree triangle still has buildable ground in regime A, and the check measures something', () => {
+    const triangle = AWKWARD_PLOTS.find((p) => p.name === '5 degree triangle')!;
+    const { A } = envelopes(run(triangle.plot, triangle.roads));
+    expect(A.buildable).toBe(true);
+    const { minClearanceM } = footprintClearance(triangle.plot, A.setbackOutline);
+    expect(minClearanceM).toBeGreaterThanOrEqual(3 - 0.01);
+    expect(minClearanceM).toBeLessThan(3.5);
+  });
+
+  it('AC-85: the same holds when the plot is drawn clockwise', () => {
+    for (const awkward of sharp) {
+      const reversed = [...awkward.plot].reverse();
+      const result = expectOk(run(reversed, [{ edgeIndex: 0, widthM: 12 }]));
+      expectSetbacksHold(reversed, result);
+    }
+  });
+
+  it('AC-85: a 500 m sliver with a 26 degree wedge and 170 steps keeps regime B 6 m from every edge in every block', () => {
+    // Cutting each step from the previous one let the millimetre rounding of new corners add up to 18 mm along the
+    // sliver's long edges; each step is now cut from the inset itself.
+    const plot = plotFromMetres(TEST_ORIGIN, [[0, 0], [500.4046223592013, 0], [564.3440253509627, 274.1493370734106]]);
+    const result = expectOk(run(plot, [{ edgeIndex: 0, widthM: 20.64687938755378 }]));
+    expect(result.regimes.B.envelope.blocks.length).toBeGreaterThan(100);
+    expectSetbacksHold(plot, result);
+  });
+
+  it('AC-85: the footprint check fails when a footprint crowds an edge (the check can fail)', () => {
+    const plot = rectangle(40, 50);
+    const result = expectOk(run(plot, south(12)));
+    const shrunkPlot = rectangle(36, 50);
+    // The 3 m inset of the 40 m plot is only 1 m from the edges of a 36 m plot.
+    expect(footprintClearance(shrunkPlot, result.regimes.A.envelope.setbackOutline).minClearanceM).toBeLessThan(2.5);
+    expect(() => expectSetbacksHold(shrunkPlot, result)).toThrow(/m from a plot edge/);
+  });
+});
+
+describe('road edges at any angle and corner plots (AC-86)', () => {
+  const rotate = (points: readonly (readonly [number, number])[], degrees: number): [number, number][] =>
+    points.map(([x, y]) => {
+      const a = (degrees * Math.PI) / 180;
+      return [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)];
+    });
+  const p1Points = [[-20, -25], [20, -25], [20, 25], [-20, 25]] as const;
+
+  it('AC-86: a road edge at 30, 45, 60 or 90 degrees to north gets the same building line and setbacks as an axis-aligned one', () => {
+    // The engine never sees a mapped road: the chosen edge alone decides (S4). A 4 m road gives a 4 m building line.
+    const reference = expectOk(run(plotFromMetres(TEST_ORIGIN, p1Points), south(4)));
+    expect(areaOfM2(reference.regimes.A.envelope.setbackOutline)).toBeCloseTo(34 * 43, 2);
+    for (const degrees of [30, 45, 60, 90, 137]) {
+      const plot = plotFromMetres(TEST_ORIGIN, rotate(p1Points, degrees));
+      const result = expectOk(run(plot, south(4)));
+      expect(result.rules.find((r) => r.id === 'building-line')!.valueForPlot).toBeCloseTo(4, 9);
+      for (const id of ['A', 'B'] as const) {
+        // Clipper works on a 1 mm grid, so a rotated copy differs from the reference by well under 0.5 m2.
+        const difference = areaOfM2(result.regimes[id].envelope.setbackOutline) - areaOfM2(reference.regimes[id].envelope.setbackOutline);
+        expect(Math.abs(difference)).toBeLessThan(0.5);
+        expect(result.regimes[id].design.floors.length).toBe(reference.regimes[id].design.floors.length);
+      }
+      expectSetbacksHold(plot, result);
+    }
+  });
+
+  // A parallelogram whose sides p0-p1 (40 m) and p1-p2 (30 m) meet at p1 with the given interior angle.
+  const corner = (interiorDeg: number): Ring => {
+    const a = (interiorDeg * Math.PI) / 180;
+    const p0: [number, number] = [0, 0];
+    const p1: [number, number] = [40, 0];
+    const p2: [number, number] = [40 - 30 * Math.cos(a), 30 * Math.sin(a)];
+    const p3: [number, number] = [p2[0] - 40, p2[1]];
+    return plotFromMetres(TEST_ORIGIN, [p0, p1, p2, p3]);
+  };
+
+  for (const interiorDeg of [60, 120]) {
+    describe(`corner plot whose road edges meet at ${interiorDeg} degrees`, () => {
+      const plot = corner(interiorDeg);
+      const sin = Math.sin((interiorDeg * Math.PI) / 180);
+
+      it(`AC-86: each road edge gets its own building line (S4, S5)`, () => {
+        // 4 m and 2 m roads: building lines 4 m and 5 m, both deeper than the 3 m regime A setback.
+        const result = expectOk(run(plot, [{ edgeIndex: 0, widthM: 4 }, { edgeIndex: 1, widthM: 2 }]));
+        // Two strips (4 m + 3 m of 30 sin, 5 m + 3 m of 40 sin) cross in a parallelogram.
+        const strip0 = 30 * sin - 4 - 3;
+        const strip1 = 40 * sin - 5 - 3;
+        expect(areaOfM2(result.regimes.A.envelope.setbackOutline)).toBeCloseTo((strip0 * strip1) / sin, 1);
+        expectSetbacksHold(plot, result);
+        // The same plot with only the first road keeps the 3 m setback along the second edge, so it holds more ground.
+        const single = expectOk(run(plot, [{ edgeIndex: 0, widthM: 4 }]));
+        expect(areaOfM2(single.regimes.A.envelope.setbackOutline)).toBeGreaterThan(
+          areaOfM2(result.regimes.A.envelope.setbackOutline) + 1,
+        );
+      });
+
+      it('AC-86: the height plane comes from the wider road whichever edge it is on', () => {
+        // Regime B insets 6 m, so its front face is 6 m from the governing edge: 2 x (20 + 6) = 52 m, 51 m in whole floors.
+        const wideSecond = expectOk(run(plot, [{ edgeIndex: 0, widthM: 12 }, { edgeIndex: 1, widthM: 20 }]));
+        const wideFirst = expectOk(run(plot, [{ edgeIndex: 0, widthM: 20 }, { edgeIndex: 1, widthM: 12 }]));
+        for (const result of [wideSecond, wideFirst]) {
+          const first = result.regimes.B.envelope.blocks[0]!;
+          expect(first.baseM).toBe(0);
+          expect(first.topM).toBe(51);
+        }
+      });
+    });
+  }
 });

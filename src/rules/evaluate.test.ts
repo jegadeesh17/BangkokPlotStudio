@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { evaluate, parseRoadWidth } from './index';
 import { areaOfM2, expectOk, p1, rectangle, run } from './test-helpers';
+import type { BuildingType } from './types';
 
 describe('evaluate on plot P1 (40 m x 50 m, 40 m side on a 12 m road)', () => {
   const result = expectOk(p1(12));
@@ -137,6 +138,42 @@ describe('building type in the result (AC-43, AC-46, AC-47)', () => {
       const lines = r.design.checklist.filter((c) => c.ruleId === 'office-floor-area');
       expect(lines).toHaveLength(1);
       expect(lines[0]).toMatchObject({ required: { comparator: '>=', value: 12, unit: 'm' }, achieved: { value: 12, unit: 'm' }, pass: true });
+    }
+  });
+});
+
+describe('awkward plots (AC-83, AC-84)', () => {
+  const types: BuildingType[] = ['condominium', 'office'];
+
+  it.each(types)('AC-83: a 5 m x 400 m plot with its 5 m side on the road has no buildable area in either regime (%s)', (type) => {
+    const result = expectOk(run(rectangle(5, 400), [{ edgeIndex: 0, widthM: 12 }], type));
+    for (const regime of [result.regimes.A, result.regimes.B]) {
+      expect(regime.envelope.buildable).toBe(false);
+      expect(regime.envelope.blocks).toEqual([]);
+      expect(regime.design.floors).toEqual([]);
+      expect(regime.design.totalFloorAreaM2).toBe(0);
+      expect(regime.design.pass).toBe(false);
+    }
+  });
+
+  it.each(types)('AC-84: a 14 m x 150 m plot on a 12 m road gets a Design A and a too-small Design B (%s)', (type) => {
+    const result = expectOk(run(rectangle(14, 150), [{ edgeIndex: 0, widthM: 12 }], type));
+    const { A, B } = result.regimes;
+    expect(A.envelope.buildable).toBe(true);
+    expect(A.design.floors.length).toBeGreaterThan(0);
+    expect(A.design.tooSmallForMinFloor).toBeUndefined();
+    // Regime B leaves a 2 m wide strip: buildable ground, but no floor of 400 m2 fits.
+    expect(B.envelope.buildable).toBe(true);
+    expect(B.design.floors).toEqual([]);
+    expect(B.design.tooSmallForMinFloor).toBe(true);
+  });
+
+  it('AC-83, AC-84: a plot narrower than the road allows is not an error for any width on the road edge', () => {
+    for (const widthM of [2, 6, 12, 40]) {
+      for (const type of types) {
+        expect(run(rectangle(5, 400), [{ edgeIndex: 0, widthM }], type).status).toBe('ok');
+        expect(run(rectangle(14, 150), [{ edgeIndex: 0, widthM }], type).status).toBe('ok');
+      }
     }
   });
 });
