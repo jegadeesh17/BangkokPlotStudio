@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ZONE_OUTLINE } from './zone';
-import { TEST_ORIGIN, expectOk, rectangle, run } from './test-helpers';
+import { expectOk, rectangle, run } from './test-helpers';
 
 const road = [{ edgeIndex: 0, widthM: 12 }];
 
@@ -11,9 +11,9 @@ describe('zone ย.10-7 (AC-07)', () => {
     const last = ZONE_OUTLINE[ZONE_OUTLINE.length - 1]!;
     expect(first[0] === last[0] && first[1] === last[1]).toBe(false);
     for (const [lng, lat] of ZONE_OUTLINE) {
-      expect(lng).toBeGreaterThan(100.55);
-      expect(lng).toBeLessThan(100.57);
-      expect(lat).toBeGreaterThan(13.72);
+      expect(lng).toBeGreaterThan(100.555);
+      expect(lng).toBeLessThan(100.575);
+      expect(lat).toBeGreaterThan(13.715);
       expect(lat).toBeLessThan(13.74);
     }
   });
@@ -34,8 +34,9 @@ describe('zone ย.10-7 (AC-07)', () => {
   });
 
   it('warns when only part of the plot sticks out of the zone (any part, Q3)', () => {
-    const edge = ZONE_OUTLINE.map((p) => p[0]).reduce((a, b) => Math.max(a, b));
-    const result = expectOk(run(rectangle(40, 50, [edge, TEST_ORIGIN[1]]), road));
+    // A plot centred on the outline's easternmost vertex has that vertex on its boundary: half in, half out.
+    const east = ZONE_OUTLINE.reduce((a, b) => (b[0] > a[0] ? b : a));
+    const result = expectOk(run(rectangle(40, 50, [east[0], east[1]]), road));
     expect(result.plot.outsideZone).toBe(true);
   });
 
