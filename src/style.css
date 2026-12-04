@@ -352,13 +352,6 @@ p {
   border: 1px solid var(--focus);
 }
 
-/* Marks figures and notes that exist only in the prototype. */
-.tag.prototype-tag {
-  justify-self: start;
-  color: var(--warn);
-  background: var(--warn-bg);
-}
-
 .examples {
   display: grid;
   gap: var(--space-2);

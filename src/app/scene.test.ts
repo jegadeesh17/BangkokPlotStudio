@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { EvaluateResult, LngLat } from '../rules';
+import { evaluate } from '../rules';
+import type { EnvelopeStage, EnvelopeStageId, EvaluateResult, LngLat } from '../rules';
 import { FIXTURE_INPUT, FIXTURE_RESULT } from '../rules/fixture';
 import { RecordingRenderer } from '../render/recording-renderer';
 import { buildScene } from './scene';
@@ -87,17 +88,40 @@ describe('buildScene', () => {
 });
 
 describe('buildScene rule steps', () => {
-  if (FIXTURE_RESULT.status !== 'ok') throw new Error('fixture must be ok');
-  const ok = FIXTURE_RESULT;
-  const at = (step: AppState['step'], shown: 'A' | 'B' = 'B'): ReturnType<typeof buildScene> =>
-    buildScene(stateAfter([...withRoad, { type: 'showStage', stage: step }, { type: 'showDesign', regime: shown }]), ok);
+  const ok = evaluate(FIXTURE_INPUT);
+  if (ok.status !== 'ok') throw new Error('the fixture plot must evaluate to designs');
+  const stagesOf = (regime: 'A' | 'B'): EnvelopeStage[] => {
+    const stages = ok.regimes[regime].envelope.stages;
+    if (!stages) throw new Error('evaluate left the stages out');
+    return stages;
+  };
+  const stageOf = (regime: 'A' | 'B', id: EnvelopeStageId): EnvelopeStage => {
+    const found = stagesOf(regime).find((s) => s.id === id);
+    if (!found) throw new Error(`no ${id} stage`);
+    return found;
+  };
+  const at = (step: AppState['step'], shown: 'A' | 'B' = 'B', result: EvaluateResult = ok): ReturnType<typeof buildScene> =>
+    buildScene(stateAfter([...withRoad, { type: 'showStage', stage: step }, { type: 'showDesign', regime: shown }]), result);
 
-  // AC-50: the default step draws the final envelope and the design.
+  // AC-50: the default step draws the final envelope and the design, as the first release did.
   it('AC-50 draws the final envelope and the design on the last step', () => {
     const scene = at('far-cap');
     expect(scene.envelope).toBe(ok.regimes.B.envelope.blocks);
     expect(scene.setbackOutline).toBe(ok.regimes.B.envelope.setbackOutline);
     expect(scene.design).not.toBeNull();
+  });
+
+  // AC-50: a result without stages behaves as the last step on every step.
+  it('AC-50 draws the final envelope and the design on any step when the result carries no stages', () => {
+    const fixture = FIXTURE_RESULT;
+    if (fixture.status !== 'ok') throw new Error('fixture must be ok');
+    expect(fixture.regimes.B.envelope.stages).toBeUndefined();
+    for (const step of ['plot', 'building-line', 'setbacks', 'height-plane', 'far-cap'] as const) {
+      const scene = at(step, 'B', fixture);
+      expect(scene.envelope, step).toBe(fixture.regimes.B.envelope.blocks);
+      expect(scene.setbackOutline, step).toBe(fixture.regimes.B.envelope.setbackOutline);
+      expect(scene.design, step).not.toBeNull();
+    }
   });
 
   // AC-51: the plot step shows only the plot edges.
@@ -109,51 +133,60 @@ describe('buildScene rule steps', () => {
     expect(scene.edges).toHaveLength(4);
   });
 
-  // AC-52: the building-line step draws the plot without the road strip as a block.
-  it('AC-52 draws one block from the ground for the road building line step, without the design', () => {
+  // AC-52: the building-line step draws the plot without the road strip as one block from the ground.
+  it('AC-52 draws the engine stage as one block from the ground for the road building line step, without the design', () => {
+    const stage = stageOf('B', 'building-line');
     const scene = at('building-line');
+    expect(scene.envelope).toBe(stage.blocks);
     expect(scene.envelope).toHaveLength(1);
     expect(scene.envelope[0].baseM).toBe(0);
     expect(scene.envelope[0].topM).toBeGreaterThan(0);
-    expect(scene.setbackOutline).not.toBeNull();
+    expect(scene.setbackOutline).toBe(stage.outline);
     expect(scene.design).toBeNull();
   });
 
   // AC-53: the setback step uses the regime's own outline, so it differs between designs.
   it('AC-53 draws the setback outline of the shown regime as a block on the setbacks step', () => {
     for (const regime of ['A', 'B'] as const) {
+      const stage = stageOf(regime, 'setbacks');
       const scene = at('setbacks', regime);
-      expect(scene.setbackOutline).toBe(ok.regimes[regime].envelope.setbackOutline);
+      expect(scene.setbackOutline).toBe(stage.outline);
+      expect(scene.setbackOutline).toEqual(ok.regimes[regime].envelope.setbackOutline);
+      expect(scene.envelope).toBe(stage.blocks);
       expect(scene.envelope).toHaveLength(1);
       expect(scene.design).toBeNull();
     }
+    expect(at('setbacks', 'A').setbackOutline).not.toEqual(at('setbacks', 'B').setbackOutline);
   });
 
   // AC-54: the height-plane step draws the stepped envelope but not the design.
   it('AC-54 draws the stepped envelope without the design on the height plane step', () => {
-    const scene = at('height-plane');
-    expect(scene.envelope).toBe(ok.regimes.B.envelope.blocks);
-    expect(scene.design).toBeNull();
+    for (const regime of ['A', 'B'] as const) {
+      const scene = at('height-plane', regime);
+      expect(scene.envelope).toEqual(ok.regimes[regime].envelope.blocks);
+      expect(scene.setbackOutline).toBe(stageOf(regime, 'height-plane').outline);
+      expect(scene.design).toBeNull();
+    }
   });
 
   // AC-56: the step stays selected when the other design is shown.
   it('AC-56 keeps the step when the shown design changes', () => {
     const state = stateAfter([...withRoad, { type: 'showStage', stage: 'setbacks' }, { type: 'showDesign', regime: 'A' }]);
     expect(state.step).toBe('setbacks');
-    expect(buildScene(state, ok).setbackOutline).toBe(ok.regimes.A.envelope.setbackOutline);
+    expect(buildScene(state, ok).setbackOutline).toBe(stageOf('A', 'setbacks').outline);
   });
 
   // AC-58: a regime with no buildable ground draws nothing after the setbacks, and nothing throws.
   it('AC-58 draws no envelope on later steps for a regime with no buildable area', () => {
-    const unbuildable: EvaluateResult = {
-      ...ok,
-      regimes: { ...ok.regimes, A: { ...ok.regimes.A, envelope: { ...ok.regimes.A.envelope, buildable: false } } },
-    };
+    // A plot 10 m wide leaves no ground inside Design B's setbacks.
+    const narrow = evaluate({ ...FIXTURE_INPUT, plot: [[100.5, 13.7], [100.50009, 13.7], [100.50009, 13.70045], [100.5, 13.70045]] });
+    if (narrow.status !== 'ok') throw new Error('the narrow plot must still evaluate to designs');
+    expect(narrow.regimes.B.envelope.buildable).toBe(false);
     for (const step of ['setbacks', 'height-plane', 'far-cap'] as const) {
-      const state = stateAfter([...withRoad, { type: 'showStage', stage: step }]);
-      const scene = buildScene(state, unbuildable);
-      expect(scene.setbackOutline).toBeNull();
-      if (step !== 'far-cap') expect(scene.envelope).toEqual([]);
+      const state = stateAfter([...withRoad, { type: 'showStage', stage: step }, { type: 'showDesign', regime: 'B' }]);
+      const scene = buildScene(state, narrow);
+      expect(scene.setbackOutline, step).toBeNull();
+      expect(scene.envelope, step).toEqual([]);
     }
   });
 

@@ -2,17 +2,14 @@
 // Built with plain DOM. Each section is rebuilt only when what it shows changes, so typing in the road-width box is never interrupted.
 import { EXAMPLES, findExample } from '../app/examples';
 import type { ExamplePlot } from '../app/examples';
-// prototype: the stage ids, labels and derivation come from the stand-in adapter until the engine supplies stages.
-import { prototypeStages, STAGE_IDS, STAGE_LABELS } from '../app/prototype-stages';
-import type { EnvelopeStageId } from '../app/prototype-stages';
 import type { AppAction, AppState, Regime } from '../app/store';
 import type { Frame } from '../app/scheduler';
 import { MAX_VERTICES } from '../editor/editor-reducer';
-import type { BuildingType, CheckLine, Design, EvaluateResult, Issue, RuleLine } from '../rules';
+import type { BuildingType, CheckLine, Design, EnvelopeStageId, EvaluateResult, Issue, RuleLine } from '../rules';
 import { drawingHintVisible, h } from './dom';
 import type { Child } from './dom';
 import { formatArea, formatLength, formatMetres, formatRequirement, formatThaiArea, formatValue, superscriptUnits } from './format';
-import { stageCaption } from './stepper';
+import { STAGE_IDS, STAGE_LABELS, stageCaption } from './stepper';
 import { designLabel, designVerdict, tooSmallMessage } from './verdict';
 
 export interface Panel {
@@ -336,12 +333,8 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
   }
 
   function syncStepper(state: AppState, result: EvaluateResult | null): void {
-    const { vertices, roads } = state.editor;
-    const inputs = roads.flatMap((r) => (r.widthM === null ? [] : [{ edgeIndex: r.edgeIndex, widthM: r.widthM }]));
-    // prototype: the stages are derived from the final envelope until the engine returns its own.
-    const stages = prototypeStages(vertices, inputs, result, state.shown);
-    const stage = stages.find((s) => s.id === state.step);
-    stepper.update(state.step, stage ? stageCaption(stage, state.shown) : '');
+    const stage = result?.status === 'ok' ? result.regimes[state.shown].envelope.stages?.find((s) => s.id === state.step) : undefined;
+    stepper.update(state.step, stage ? stageCaption(stage, state.shown, state.buildingType) : '');
   }
 
   // The link is whatever address the page has now; the button says what happened and goes back after a moment.
@@ -400,8 +393,6 @@ function createStepper(): Stepper {
     h('p', { id: 'stepper-label', class: 'group-label' }, 'Apply the rules one at a time'),
     h('div', { class: 'choice-row five' }, ...options),
     caption,
-    // prototype: the captions use placeholder figures until the engine supplies the stages.
-    h('p', { class: 'tag prototype-tag' }, 'Prototype figures'),
   );
   let lastCaption = '';
   return {

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { toEvaluateInput } from './input';
 import { appReducer, createStore, INITIAL_APP_STATE } from './store';
+import type { AppAction } from './store';
 
 describe('appReducer', () => {
   it('switches the shown design and returns the same state when nothing changes', () => {
@@ -53,6 +54,26 @@ describe('building type and rule step', () => {
     expect(after.editor).toBe(state.editor);
     expect(after.step).toBe('height-plane');
     expect(after.shown).toBe('B');
+  });
+
+  // AC-56, AC-57: the chosen step survives every change the stepper's figures depend on.
+  it('AC-56 AC-57 keeps the selected step when the design, a road edge, a road width, a vertex or the type changes', () => {
+    let state = appReducer(INITIAL_APP_STATE, { type: 'loadPlot', vertices: square, roads: [{ edgeIndex: 0, widthM: 12 }] });
+    state = appReducer(state, { type: 'showStage', stage: 'setbacks' });
+    const actions: AppAction[] = [
+      { type: 'showDesign', regime: 'B' },
+      { type: 'showDesign', regime: 'A' },
+      { type: 'toggleRoadEdge', index: 1 },
+      { type: 'setRoadWidthText', edgeIndex: 1, text: '8' },
+      { type: 'setRoadWidthText', edgeIndex: 1, text: 'not a width' },
+      { type: 'moveVertex', index: 2, point: [100.5012, 13.7012] },
+      { type: 'setBuildingType', buildingType: 'office' },
+      { type: 'setBuildingType', buildingType: 'condominium' },
+    ];
+    for (const action of actions) {
+      state = appReducer(state, action);
+      expect(state.step, action.type).toBe('setbacks');
+    }
   });
 
   // AC-71: an example replaces the plot and roads and keeps the selected building type.

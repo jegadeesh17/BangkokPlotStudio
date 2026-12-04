@@ -2,8 +2,7 @@
 import { editorReducer, INITIAL_EDITOR_STATE } from '../editor/editor-reducer';
 import type { EditorEvent, EditorState } from '../editor/editor-reducer';
 import type { PickTarget } from '../render/scene-types';
-import type { BuildingType, LngLat } from '../rules';
-import type { EnvelopeStageId } from './prototype-stages';
+import type { BuildingType, EnvelopeStageId, LngLat } from '../rules';
 
 export type Regime = 'A' | 'B';
 

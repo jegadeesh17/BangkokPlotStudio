@@ -17,6 +17,8 @@ const SHOT_HINT = join(SHOT_DIR, 'plot-studio-closing-hint.png');
 const SHOT_MOBILE = join(SHOT_DIR, 'plot-studio-mobile.png');
 const SHOT_START = join(SHOT_DIR, 'plot-studio-start.png');
 const SHOT_DESIGN_B = join(SHOT_DIR, 'plot-studio-design-b.png');
+const SHOT_HEIGHT_PLANE = join(SHOT_DIR, 'plot-studio-height-plane.png');
+const SHOT_SETBACKS = join(SHOT_DIR, 'plot-studio-setbacks.png');
 // Plot P1 is centred here, a spot inside the zone that has real buildings under it.
 const CENTRE = [100.5635, 13.7295];
 // The map opens on the centroid of the ย.10-7 outline, read from the same file the app draws it from.
@@ -496,6 +498,138 @@ async function checkBuildingTypeAndThaiUnits(browser) {
   await waitForPanel('Too small for an office floor');
   const tiny = flat(await panelText(page));
   check(/Design A: Too small for an office floor \(400 m² minimum\)/.test(tiny) && !/condo floor/.test(tiny), 'Office names an office floor, not a condo floor, in the too-small message (AC-48)');
+  await page.context().close();
+}
+
+// The rule stepper on plot P1 with a 12 m road (AC-49, AC-51 to AC-54, AC-56, AC-57, AC-59). Its own page.
+async function checkRuleStepper(browser) {
+  const page = await openApp(browser, { width: 1440, height: 900 });
+  const dispatchAll = (actions) => page.evaluate((list) => list.forEach((a) => window.__plotStudio.dispatch(a)), actions);
+  const flat = (text) => text.replace(/\s+/g, ' ').replace(/\u00a0/g, ' ').trim();
+  const radio = (id) => page.locator(`#panel input[name="rule-step"][value="${id}"]`);
+  const caption = async () => flat(await page.locator('.step-caption').innerText());
+  const selectedStep = () => page.evaluate(() => document.querySelector('#panel input[name="rule-step"]:checked')?.value ?? null);
+  const figures = (text) => [...text.matchAll(/\d[\d,]*(?:\.\d+)?/g)].map((m) => Number(m[0].replace(/,/g, '')));
+  const near = (value, expected, tolerance = 3) => Math.abs(value - expected) <= tolerance;
+  const showDesign = async (regime) => {
+    await page.click(`[data-action="show-${regime}"]`);
+    await page.waitForFunction((r) => document.querySelector(`#design-tab-${r}`)?.getAttribute('aria-selected') === 'true', regime, { timeout: 5_000 });
+  };
+  const stepTo = async (id) => {
+    await page.click(`#panel label.choice:has(input[value="${id}"])`);
+    return eventually(selectedStep, (v) => v === id);
+  };
+  // The plain line is the one in the specification (AC-54); it is spelled out here because the page's code is not importable.
+  const PLAIN_LINE = 'Each point of the building can be at most twice as high as its distance to the far side of the road.';
+
+  // AC-59: with no road width there are no results, and no stepper.
+  await dispatchAll([...P1.map((point) => ({ type: 'addVertex', point })), { type: 'closePlot' }]);
+  await page.waitForFunction(() => document.querySelector('#panel')?.innerText.includes('road'), null, { timeout: 10_000 });
+  check((await page.locator('.stepper').count()) === 0 && !(await panelText(page)).includes('Apply the rules one at a time'), 'the stepper is not shown before a road edge has a width (AC-59)');
+  await dispatchAll([{ type: 'toggleRoadEdge', index: 0 }, { type: 'setRoadWidthText', edgeIndex: 0, text: '12' }]);
+  await page.waitForSelector('.design', { timeout: 10_000 });
+  await cameraSettled(page);
+
+  // AC-49: five steps in order, Floor-area cap selected, each step reachable by keyboard.
+  const names = (await page.locator('.stepper .step-name').allInnerTexts()).map(flat);
+  check(JSON.stringify(names) === JSON.stringify(['Plot', 'Road building line', 'Setbacks', 'Height plane', 'Floor-area cap']), `the stepper has its five steps in order (${names.join(', ')}) (AC-49)`);
+  check((await page.locator('#panel [role="radiogroup"].stepper').count()) === 1, 'the steps form one labelled radio group (AC-49)');
+  check((await selectedStep()) === 'far-cap', 'Floor-area cap is selected by default (AC-49)');
+  const inOrder = ['plot', 'building-line', 'setbacks', 'height-plane', 'far-cap'];
+  await radio('far-cap').focus();
+  const visited = [];
+  for (let i = 0; i < 4; i++) {
+    await page.keyboard.press('ArrowLeft');
+    visited.push(await eventually(selectedStep, (v) => v !== (i === 0 ? 'far-cap' : visited[i - 1])));
+  }
+  check(JSON.stringify(visited) === JSON.stringify(['height-plane', 'setbacks', 'building-line', 'plot']), `the left arrow walks back through the steps (${visited.join(', ')}) (AC-49)`);
+  const forward = [];
+  for (let i = 0; i < 4; i++) {
+    await page.keyboard.press('ArrowRight');
+    forward.push(await eventually(selectedStep, (v) => v !== (i === 0 ? 'plot' : forward[i - 1])));
+  }
+  check(JSON.stringify(forward) === JSON.stringify(inOrder.slice(1)), `the right arrow walks forward to the last step (${forward.join(', ')}) (AC-49)`);
+
+  // AC-50: the default step draws the design over the plot; the Plot step draws none of it (AC-51).
+  const box = await plotScreenBox(page, P1);
+  const tealOnLast = await eventually(() => tealPixels(page, box), (n) => n > 300);
+  await stepTo('plot');
+  const tealOnPlot = await eventually(() => tealPixels(page, box), (n) => n < tealOnLast - 300);
+  check(tealOnLast > 300 && tealOnLast - tealOnPlot > 300, `the Plot step draws no design (teal pixels ${tealOnLast} on the last step, ${tealOnPlot} on Plot) (AC-50, AC-51)`);
+
+  // AC-51 to AC-53, for both designs.
+  await showDesign('B');
+  const plot = await eventually(caption, (c) => c.startsWith('Plot:'));
+  const plotFigure = figures(plot)[0];
+  check(/^Plot: [\d,.]+ m²$/.test(plot) && near(plotFigure, 2000, 5), `the Plot caption states the plot area ("${plot}") (AC-51)`);
+  await stepTo('building-line');
+  const line = await eventually(caption, (c) => c.startsWith('Road building line'));
+  check(/^Road building line: removes [\d,.]+ m² of buildable ground$/.test(line) && near(figures(line)[0], 48, 2), `the road building line removes about 48 m² ("${line}") (AC-52)`);
+  await stepTo('setbacks');
+  const setbacksB = await eventually(caption, (c) => c.startsWith('Setbacks'));
+  const [removedB, fromB, toB] = figures(setbacksB);
+  check(setbacksB.includes('Design B') && near(removedB, 888) && near(fromB, 1952) && near(toB, 1064), `Setbacks for Design B remove about 888 m², 1,952 to 1,064 ("${setbacksB}") (AC-53)`);
+  await page.locator('.stepper').scrollIntoViewIfNeeded();
+  await settle(page);
+  await page.screenshot({ path: SHOT_SETBACKS });
+  console.log(`screenshot: ${SHOT_SETBACKS}`);
+  await showDesign('A');
+  const setbacksA = await eventually(caption, (c) => c.includes('Design A'));
+  const [removedA, fromA, toA] = figures(setbacksA);
+  check((await selectedStep()) === 'setbacks' && near(removedA, 456) && near(fromA, 1952) && near(toA, 1496), `Setbacks for Design A remove about 456 m², 1,952 to 1,496 ("${setbacksA}") (AC-53, AC-56)`);
+
+  // AC-54: the plain line first, then the front-face height; 36 m for Design B, and Design A is capped at 23 m.
+  await stepTo('height-plane');
+  const planeA = await eventually(caption, (c) => c.includes('capped at'));
+  check(planeA.startsWith(PLAIN_LINE), 'the Height plane caption starts with the plain line about the far side of the road (AC-54)');
+  check(planeA.includes('capped at 23 m (mid-rise)') && /m³ envelope$/.test(planeA), `Design A's Height plane caption names the 23 m cap and the volume ("${planeA.slice(PLAIN_LINE.length + 1)}") (AC-54)`);
+  await showDesign('B');
+  const planeB = await eventually(caption, (c) => c.includes('36 m'));
+  check(planeB.startsWith(PLAIN_LINE) && planeB.includes('36 m at the front face') && !planeB.includes('capped') && /[\d,]+ m³ envelope$/.test(planeB), `Design B's Height plane caption gives 36 m at the front face and the volume ("${planeB.slice(PLAIN_LINE.length + 1)}") (AC-54)`);
+  await page.locator('.stepper').scrollIntoViewIfNeeded();
+  await settle(page);
+  await page.screenshot({ path: SHOT_HEIGHT_PLANE });
+  console.log(`screenshot: ${SHOT_HEIGHT_PLANE}`);
+
+  // AC-55: the cap removes the floor area the plane could hold beyond the limit, per design.
+  await stepTo('far-cap');
+  const capB = await eventually(caption, (c) => c.startsWith('Floor-area cap'));
+  check(/removes 9,7\d\d m² of floor area/.test(capB) && capB.includes('16,000 m²'), `Design B's floor-area cap removes about 9,718 m² against 16,000 m² ("${capB}") (AC-55)`);
+  await showDesign('A');
+  const capA = await eventually(caption, (c) => c.startsWith('Floor-area cap') && c !== capB);
+  check(/removes 4\d\d m² of floor area/.test(capA) && capA.includes('10,000 m²'), `Design A's floor-area cap removes about 472 m² against 10,000 m² ("${capA}") (AC-55)`);
+
+  // AC-56, AC-57: the step is kept when the design, the road width or the building type changes.
+  await stepTo('far-cap');
+  await showDesign('B');
+  const beforeType = await caption();
+  await page.click('#panel label.choice:has(input[value="office"])');
+  const officeCap = await eventually(caption, (c) => c !== beforeType);
+  check((await selectedStep()) === 'far-cap' && officeCap.startsWith('Floor-area cap') && officeCap.includes('an office'), `switching the building type keeps the step and names the type in the caption ("${officeCap}") (AC-57)`);
+  await stepTo('setbacks');
+  const setbacksBefore = await eventually(caption, (c) => c.startsWith('Setbacks'));
+  check((await selectedStep()) === 'setbacks', 'switching the design keeps the selected step (AC-56)');
+  await page.fill('.road-row input', '16');
+  const widened = await eventually(caption, (c) => c.startsWith('Setbacks') && c !== setbacksBefore, 15_000);
+  check((await selectedStep()) === 'setbacks' && widened !== setbacksBefore, `a new road width keeps the step and recomputes its caption ("${setbacksBefore}" to "${widened}") (AC-57)`);
+
+  // AC-58: a plot too narrow for any setback gives "No buildable area" on the later steps, and no error.
+  await dispatchAll([{ type: 'clearPlot' }]);
+  await dispatchAll([
+    ...metresLngLatRing([[-4, -25], [4, -25], [4, 25], [-4, 25]]).map((point) => ({ type: 'addVertex', point })),
+    { type: 'closePlot' },
+    { type: 'toggleRoadEdge', index: 0 },
+    { type: 'setRoadWidthText', edgeIndex: 0, text: '12' },
+  ]);
+  await page.waitForFunction(() => /^(39\d|40\d) m²/.test((document.querySelector('.step .facts dd')?.innerText ?? '').replace(/ /g, ' ')), null, { timeout: 10_000 });
+  await page.waitForSelector('.stepper', { state: 'attached', timeout: 10_000 });
+  await showDesign('B');
+  await stepTo('height-plane');
+  const none = await eventually(caption, (c) => c.endsWith('No buildable area'));
+  check(none === `${PLAIN_LINE} No buildable area`, `a plot with no buildable ground says "No buildable area" after the plain line (AC-58) ("${none.slice(PLAIN_LINE.length + 1)}")`);
+  await stepTo('far-cap');
+  check((await eventually(caption, (c) => c === 'No buildable area')) === 'No buildable area', 'the floor-area cap also says "No buildable area" (AC-58)');
+  check((await page.locator('#panel .callout.error').count()) === 0, 'no error is shown for a plot with no buildable ground (AC-58)');
   await page.context().close();
 }
 
@@ -1035,6 +1169,7 @@ async function main() {
 
     await checkPanelStates(browser);
     await checkBuildingTypeAndThaiUnits(browser);
+    await checkRuleStepper(browser);
     await checkMapFailure(browser);
     await checkTileFailureAfterLoad(browser);
     await checkEngineErrorRecovery(browser);

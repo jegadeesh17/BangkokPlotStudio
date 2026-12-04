@@ -1,5 +1,5 @@
 // Import rules for the module boundaries (see docs/ARCHITECTURE.md, "Test commands").
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -113,5 +113,11 @@ describe('stand-in code already removed', () => {
       expect(text, path).not.toContain('Office rules arrive');
       expect(text, path).not.toContain('prototype-note');
     }
+  });
+
+  it('the rule stepper reads the engine stages: no stage adapter file, tag or marker is left', () => {
+    expect(existsSync(join(SRC, 'app/prototype-stages.ts'))).toBe(false);
+    for (const path of ['ui/panel.ts', 'style.css']) expect(read(path), path).not.toContain('prototype-tag');
+    for (const path of ['app/scene.ts', 'ui/stepper.ts']) expect(read(path), path).not.toContain(MARKER);
   });
 });
