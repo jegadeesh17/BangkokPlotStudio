@@ -88,3 +88,30 @@ describe('module boundaries', () => {
     expect(offenders).toEqual([]);
   });
 });
+
+// Stand-in code is deleted in the change that lands its replacement (docs/ARCHITECTURE.md, "Stand-in code to delete").
+// This list names the stand-ins removed so far; each one that goes appends an entry here.
+describe('stand-in code already removed', () => {
+  const MARKER = `//${' '}prototype${':'}`;
+  const read = (path: string): string => readFileSync(join(SRC, path), 'utf8');
+
+  it('the app takes BuildingType from the engine instead of declaring its own', () => {
+    expect(read('app/store.ts')).not.toMatch(/\b(?:type|interface)\s+BuildingType\b/);
+    expect(read('app/store.ts')).toMatch(/import type \{[^}]*\bBuildingType\b[^}]*\} from '\.\.\/rules'/);
+  });
+
+  it('the engine input carries the selected building type, not a hard-coded one', () => {
+    const input = read('app/input.ts');
+    expect(input).not.toContain(MARKER);
+    expect(input).not.toMatch(/buildingType:\s*'/);
+    expect(input).toContain('buildingType: state.buildingType');
+  });
+
+  it('the panel and the style sheet no longer carry the office stand-in note', () => {
+    for (const path of ['ui/panel.ts', 'style.css']) {
+      const text = read(path);
+      expect(text, path).not.toContain('Office rules arrive');
+      expect(text, path).not.toContain('prototype-note');
+    }
+  });
+});

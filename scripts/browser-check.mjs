@@ -370,6 +370,109 @@ async function checkPanelStates(browser) {
   await page.context().close();
 }
 
+// Building type and Thai land units, on plot P1 with a 12 m road (AC-40, AC-41, AC-44, AC-48, AC-66, AC-69). Its own page.
+async function checkBuildingTypeAndThaiUnits(browser) {
+  const page = await openApp(browser, { width: 1440, height: 900 });
+  const dispatchAll = (actions) => page.evaluate((list) => list.forEach((a) => window.__plotStudio.dispatch(a)), actions);
+  const waitForPanel = (text) =>
+    page.waitForFunction((t) => document.querySelector('#panel')?.innerText.includes(t), text, { timeout: 10_000 });
+  const typeRadio = (value) => page.locator(`#panel input[name="building-type"][value="${value}"]`);
+  const flat = (text) => text.replace(/\s+/g, ' ').replace(/\u00a0/g, ' ').trim();
+  // The first figure on a design card is its floor area; textContent also reads the card that is hidden.
+  const floorArea = (regime) =>
+    page.evaluate((r) => {
+      const dd = document.querySelector(`#design-panel-${r} .facts dd`);
+      return Number((dd?.textContent ?? '').replace(/[^0-9.]/g, ''));
+    }, regime);
+  const snapshot = async () => ({
+    roadRows: await page.locator('.road-row').count(),
+    roadHint: flat(await page.locator('.road-row .road-hint').first().innerText()),
+    roadWidth: await page.locator('.road-row input').inputValue(),
+    plotArea: flat(await page.locator('.step .facts dd').first().innerText()),
+    totalA: await floorArea('A'),
+    totalB: await floorArea('B'),
+  });
+
+  // AC-40: exactly two options, Condominium selected at the start, operable by keyboard and mouse.
+  const group = page.locator('#panel [role="radiogroup"][aria-labelledby="building-type-label"]');
+  check((await group.count()) === 1 && flat(await page.locator('#building-type-label').innerText()) === 'Building type', 'the building type is a labelled radio group (AC-40)');
+  const labels = (await group.locator('label').allInnerTexts()).map(flat);
+  check(labels.length === 2 && labels[0] === 'Condominium' && labels[1] === 'Office', `the building type offers exactly Condominium and Office (${labels.join(', ')}) (AC-40)`);
+  check((await typeRadio('condominium').isChecked()) && !(await typeRadio('office').isChecked()), 'Condominium is selected when the tool opens (AC-40)');
+  await typeRadio('condominium').focus();
+  await page.keyboard.press('ArrowRight');
+  check(await typeRadio('office').isChecked(), 'the right arrow moves the building type to Office (AC-40)');
+  await page.keyboard.press('ArrowLeft');
+  check(await typeRadio('condominium').isChecked(), 'the left arrow moves the building type back to Condominium (AC-40)');
+  check(!(await panelText(page)).includes('Office rules arrive'), 'no "Office rules arrive" note is shown for either type (AC-40)');
+
+  // Plot P1 with a 12 m road.
+  await dispatchAll([
+    ...P1.map((point) => ({ type: 'addVertex', point })),
+    { type: 'closePlot' },
+    { type: 'toggleRoadEdge', index: 0 },
+    { type: 'setRoadWidthText', edgeIndex: 0, text: '12' },
+  ]);
+  await page.waitForSelector('.design', { timeout: 10_000 });
+
+  // AC-66: the area row shows the m² figure with the Thai units next to it.
+  const condo = await snapshot();
+  check(/^2,00\d m²/.test(condo.plotArea) && condo.plotArea.includes('1 rai 1 ngan 0 sq wah'), `P1 shows "${condo.plotArea}" (AC-66)`);
+
+  // AC-41 and AC-44: Office with a mouse click changes the totals, and Condominium restores them; the plot and road do not change.
+  const rulesText = async () => flat(await page.locator('.rules').innerText());
+  check((await rulesText()).includes('max(30% of plot, 4% of floor area)'), 'Condominium shows the 30% open-space rule (AC-41)');
+  await page.click('#panel label.choice:has(input[value="office"])');
+  await page.waitForFunction(() => document.querySelector('#panel .rules')?.textContent.includes('max(10% of plot, 4% of floor area)'), null, { timeout: 10_000 });
+  const office = await snapshot();
+  check(await typeRadio('office').isChecked(), 'clicking Office selects it (AC-40)');
+  check(office.totalA !== condo.totalA || office.totalB !== condo.totalB, `the totals change with Office (A ${condo.totalA} to ${office.totalA}, B ${condo.totalB} to ${office.totalB}) (AC-41)`);
+  check((await rulesText()).includes('(rail-station exception not checked)'), 'the rules list gains the office floor-area line (AC-41)');
+  check(office.roadRows === condo.roadRows && office.roadHint === condo.roadHint && office.roadWidth === condo.roadWidth && office.plotArea === condo.plotArea, 'the plot outline, road rows and road width are unchanged by the switch (AC-41)');
+  // Design B's 16,000 m² is the limit it fills with whole floors, so the total sits just below it (the engine tests allow one m² per floor).
+  check(office.totalB <= 16000 && office.totalB >= 15900 && office.totalB === condo.totalB && office.totalA < 10000, `Office on P1 with a 12 m road: Design B ${office.totalB} m² (the same as Condominium, at the 16,000 m² limit), Design A ${office.totalA} m² (AC-44)`);
+  await page.click('#panel label.choice:has(input[value="condominium"])');
+  await page.waitForFunction(() => document.querySelector('#panel .rules')?.textContent.includes('max(30% of plot, 4% of floor area)'), null, { timeout: 10_000 });
+  const back = await snapshot();
+  check(JSON.stringify(back) === JSON.stringify(condo), 'switching back to Condominium restores the totals, road rows and width text (AC-41)');
+
+  // AC-69: a vertex move changes the Thai text together with the m² figure.
+  const thaiOf = (m2) => {
+    const sqWah = Math.round(m2 / 4);
+    return `${Math.floor(sqWah / 400)} rai ${Math.floor((sqWah % 400) / 100)} ngan ${sqWah % 100} sq wah`;
+  };
+  const areaBefore = flat(await page.locator('.step .facts dd').first().innerText());
+  await dispatchAll([{ type: 'moveVertex', index: 2, point: metresToLngLat([30, 25]) }]);
+  // Wait for a real area figure that differs from the old one: while the panel redraws the row can be missing or empty,
+  // and an "anything but the old text" test would pass on that gap and read the old figure afterwards.
+  await page.waitForFunction(
+    (b) => {
+      const text = document.querySelector('.step .facts dd')?.textContent.replace(/\s+/g, ' ').replace(/\u00a0/g, ' ').trim() ?? '';
+      return /^[\d,.]+ m\u00b2/.test(text) && text !== b;
+    },
+    areaBefore,
+    { timeout: 15_000 },
+  );
+  const areaAfter = flat(await page.locator('.step .facts dd').first().innerText());
+  const m2After = Number(areaAfter.match(/^([\d,.]+) m²/)?.[1].replace(/,/g, ''));
+  check(areaAfter !== areaBefore && areaAfter.includes(thaiOf(m2After)) && !areaAfter.includes('1 rai 1 ngan 0 sq wah'), `a vertex move updates the Thai units with the m² figure ("${areaBefore}" to "${areaAfter}") (AC-69)`);
+
+  // AC-48: on a plot too small for any floor, the message names the selected type.
+  await dispatchAll([{ type: 'clearPlot' }]);
+  await dispatchAll([
+    ...metresLngLatRing([[-10, -10], [10, -10], [10, 10], [-10, 10]]).map((point) => ({ type: 'addVertex', point })),
+    { type: 'closePlot' },
+    { type: 'toggleRoadEdge', index: 0 },
+    { type: 'setRoadWidthText', edgeIndex: 0, text: '12' },
+  ]);
+  await waitForPanel('Too small for a condo floor');
+  await page.click('#panel label.choice:has(input[value="office"])');
+  await waitForPanel('Too small for an office floor');
+  const tiny = flat(await panelText(page));
+  check(/Design A: Too small for an office floor \(400 m² minimum\)/.test(tiny) && !/condo floor/.test(tiny), 'Office names an office floor, not a condo floor, in the too-small message (AC-48)');
+  await page.context().close();
+}
+
 // The map failing to load shows a notice with Retry, drawing is held back, and Retry brings the map up. Its own page and
 // context, without the console collector: the blocked requests are meant to fail.
 async function checkMapFailure(browser) {
@@ -668,6 +771,7 @@ async function main() {
     check(Math.abs(recentred.lng - CENTRE[0]) < 5e-4 && Math.abs(recentred.lat - CENTRE[1]) < 5e-4 && recentred.zoom > 16.5, 'Recentre on plot brings the camera back to the plot');
 
     await checkPanelStates(browser);
+    await checkBuildingTypeAndThaiUnits(browser);
     await checkMapFailure(browser);
 
     // Layout at phone width: no horizontal scroll.

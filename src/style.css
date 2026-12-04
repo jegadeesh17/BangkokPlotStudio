@@ -359,10 +359,6 @@ p {
   background: var(--warn-bg);
 }
 
-.prototype-note {
-  margin-bottom: var(--space-3);
-}
-
 .examples {
   display: grid;
   gap: var(--space-2);

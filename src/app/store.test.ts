@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { toEvaluateInput } from './input';
 import { appReducer, createStore, INITIAL_APP_STATE } from './store';
 
 describe('appReducer', () => {
@@ -62,6 +63,28 @@ describe('building type and rule step', () => {
     expect(loaded.editor.closed).toBe(true);
     const fromLink = appReducer(loaded, { type: 'loadPlot', vertices: square, roads: [], buildingType: 'condominium' });
     expect(fromLink.buildingType).toBe('condominium');
+  });
+
+  // AC-41: the engine is asked for the selected type, so a switch recomputes; the plot and roads it is asked about stay the same.
+  it('AC-41 sends the selected building type to the engine and nothing else changes', () => {
+    const plot = appReducer(INITIAL_APP_STATE, { type: 'loadPlot', vertices: square, roads: [{ edgeIndex: 0, widthM: 12 }] });
+    const asCondo = toEvaluateInput(plot);
+    expect(asCondo?.buildingType).toBe('condominium');
+    const office = appReducer(plot, { type: 'setBuildingType', buildingType: 'office' });
+    const asOffice = toEvaluateInput(office);
+    expect(asOffice?.buildingType).toBe('office');
+    expect(asOffice?.plot).toEqual(asCondo?.plot);
+    expect(asOffice?.roads).toEqual(asCondo?.roads);
+    expect(JSON.stringify(asOffice)).not.toBe(JSON.stringify(asCondo));
+    // Switching back restores the first input exactly, so the scheduler's cache key matches again.
+    const back = appReducer(office, { type: 'setBuildingType', buildingType: 'condominium' });
+    expect(JSON.stringify(toEvaluateInput(back))).toBe(JSON.stringify(asCondo));
+  });
+
+  // AC-41 invalid input: an open plot gives the engine nothing, whichever type is selected.
+  it('AC-41 asks the engine for nothing while the plot is open, whichever type is selected', () => {
+    const office = appReducer(INITIAL_APP_STATE, { type: 'setBuildingType', buildingType: 'office' });
+    expect(toEvaluateInput(office)).toBeNull();
   });
 
   it('ignores a plot that cannot be loaded and keeps the building type', () => {

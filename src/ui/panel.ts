@@ -5,10 +5,10 @@ import type { ExamplePlot } from '../app/examples';
 // prototype: the stage ids, labels and derivation come from the stand-in adapter until the engine supplies stages.
 import { prototypeStages, STAGE_IDS, STAGE_LABELS } from '../app/prototype-stages';
 import type { EnvelopeStageId } from '../app/prototype-stages';
-import type { AppAction, AppState, BuildingType, Regime } from '../app/store';
+import type { AppAction, AppState, Regime } from '../app/store';
 import type { Frame } from '../app/scheduler';
 import { MAX_VERTICES } from '../editor/editor-reducer';
-import type { CheckLine, Design, EvaluateResult, Issue, RuleLine } from '../rules';
+import type { BuildingType, CheckLine, Design, EvaluateResult, Issue, RuleLine } from '../rules';
 import { h } from './dom';
 import type { Child } from './dom';
 import { formatArea, formatLength, formatMetres, formatRequirement, formatThaiArea, formatValue, superscriptUnits } from './format';
@@ -75,9 +75,6 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
       }),
     ),
   );
-  // prototype: the engine does not model office yet, so say so next to the control. Remove with the other prototype pieces.
-  // TODO(prototype): delete this note once the engine evaluates the office rules.
-  const officeNote = h('p', { class: 'callout notice prototype-note', hidden: true, role: 'status' }, 'Office rules arrive in the build');
   const examplesEl = h(
     'section',
     { class: 'examples', 'aria-labelledby': 'examples-heading' },
@@ -100,7 +97,6 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
       h('p', { class: 'sub' }, 'Zone ย.10-7, Sukhumvit Soi 16–24'),
     ),
     buildingTypeEl,
-    officeNote,
     examplesEl,
     stepEl,
     messagesEl,
@@ -299,7 +295,7 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
     }
     const children: Node[] = [];
     if (result.status === 'ok') {
-      const section = designsSection(result, stepper.el);
+      const section = designsSection(result, state.buildingType, stepper.el);
       designsView = section.view;
       children.push(section.el);
     }
@@ -341,7 +337,6 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
 
   function syncBuildingType(type: BuildingType): void {
     for (const [value, input] of typeInputs) input.checked = value === type;
-    officeNote.hidden = type !== 'office';
   }
 
   function syncStepper(state: AppState, result: EvaluateResult | null): void {
@@ -503,7 +498,7 @@ function rulesSection(rules: readonly RuleLine[]): HTMLElement {
   );
 }
 
-function designsSection(result: Extract<EvaluateResult, { status: 'ok' }>, stepperEl: HTMLElement): { el: HTMLElement; view: DesignsView } {
+function designsSection(result: Extract<EvaluateResult, { status: 'ok' }>, buildingType: BuildingType, stepperEl: HTMLElement): { el: HTMLElement; view: DesignsView } {
   const tabs = {} as Record<Regime, HTMLElement>;
   const verdicts = {} as Record<Regime, HTMLElement>;
   const panels = {} as Record<Regime, HTMLElement>;
@@ -524,7 +519,7 @@ function designsSection(result: Extract<EvaluateResult, { status: 'ok' }>, stepp
       },
       design.name,
     );
-    const verdict = designVerdict(design, envelope.buildable);
+    const verdict = designVerdict(design, envelope.buildable, buildingType);
     verdicts[regime] = h(
       'li',
       { class: `verdict ${verdict.pass ? 'pass' : 'fail'}` },
@@ -534,7 +529,7 @@ function designsSection(result: Extract<EvaluateResult, { status: 'ok' }>, stepp
     panels[regime] = h(
       'div',
       { role: 'tabpanel', id: `design-panel-${regime}`, 'aria-labelledby': `design-tab-${regime}`, hidden: true },
-      designCard(design, envelope.buildable),
+      designCard(design, envelope.buildable, buildingType),
     );
   }
   const el = h(
@@ -550,7 +545,7 @@ function designsSection(result: Extract<EvaluateResult, { status: 'ok' }>, stepp
   return { el, view: { tabs, verdicts, panels } };
 }
 
-function designCard(design: Design, buildable: boolean): HTMLElement {
+function designCard(design: Design, buildable: boolean, buildingType: BuildingType): HTMLElement {
   const stats: [string, string][] = [
     ['Floor area', formatArea(design.totalFloorAreaM2)],
     ['Height', formatMetres(design.heightM)],
@@ -567,7 +562,7 @@ function designCard(design: Design, buildable: boolean): HTMLElement {
       badge(design.pass),
     ),
     !buildable && h('p', { class: 'callout warning' }, 'No buildable area for this design after the setbacks.'),
-    design.tooSmallForMinFloor && h('p', { class: 'callout warning' }, tooSmallMessage(design)),
+    design.tooSmallForMinFloor && h('p', { class: 'callout warning' }, tooSmallMessage(design, buildingType)),
     h('dl', { class: 'facts' }, ...stats.map(([name, value]) => h('div', {}, h('dt', {}, name), h('dd', { class: 'num' }, value)))),
     ...design.notes.map((note) => h('p', { class: 'note' }, superscriptUnits(note))),
     h('ul', { class: 'checklist' }, ...design.checklist.map(checkItem)),

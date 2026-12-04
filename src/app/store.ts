@@ -2,13 +2,10 @@
 import { editorReducer, INITIAL_EDITOR_STATE } from '../editor/editor-reducer';
 import type { EditorEvent, EditorState } from '../editor/editor-reducer';
 import type { PickTarget } from '../render/scene-types';
-import type { LngLat } from '../rules';
+import type { BuildingType, LngLat } from '../rules';
 import type { EnvelopeStageId } from './prototype-stages';
 
 export type Regime = 'A' | 'B';
-
-// prototype: the engine owns this type once it supports office; then import it from '../rules'.
-export type BuildingType = 'condominium' | 'office';
 
 export interface AppState {
   editor: EditorState;

@@ -1,5 +1,5 @@
 // One plain sentence per design: does it pass, and if not, the first reason why. Built from the design's own checklist.
-import type { Design } from '../rules';
+import type { BuildingType, Design } from '../rules';
 import { formatRequirement, formatValue, superscriptUnits } from './format';
 
 export interface Verdict {
@@ -13,7 +13,11 @@ export function minFloorPlateM2(design: Design): number {
   return design.checklist.find((line) => line.ruleId === 'buildable-area')?.required.value ?? 400;
 }
 
-export const tooSmallMessage = (design: Design): string => `Too small for a condo floor (${minFloorPlateM2(design).toLocaleString('en-US')} m² minimum)`;
+/** The panel names the building type from app state; the engine's own texts do not (AC-48). */
+const FLOOR_NAME: Record<BuildingType, string> = { condominium: 'a condo floor', office: 'an office floor' };
+
+export const tooSmallMessage = (design: Design, buildingType: BuildingType): string =>
+  `Too small for ${FLOOR_NAME[buildingType]} (${minFloorPlateM2(design).toLocaleString('en-US')} m² minimum)`;
 
 /** The engine's reasons start with a capital because they stand alone; after "fails:" they read better in lower case. */
 function lowerFirst(text: string): string {
@@ -23,9 +27,9 @@ function lowerFirst(text: string): string {
 /** The short name used in the verdict: the full design name adds a description that makes the sentence clumsy. */
 export const designLabel = (design: Design): string => `Design ${design.id}`;
 
-export function designVerdict(design: Design, buildable: boolean): Verdict {
+export function designVerdict(design: Design, buildable: boolean, buildingType: BuildingType): Verdict {
   const name = designLabel(design);
-  if (design.tooSmallForMinFloor) return { pass: false, text: `${name}: ${tooSmallMessage(design)}` };
+  if (design.tooSmallForMinFloor) return { pass: false, text: `${name}: ${tooSmallMessage(design, buildingType)}` };
   if (!buildable) return { pass: false, text: `${name}: No buildable area after the setbacks` };
   const failing = design.checklist.filter((line) => !line.pass);
   if (design.pass && failing.length === 0) return { pass: true, text: `${name} passes every check` };
