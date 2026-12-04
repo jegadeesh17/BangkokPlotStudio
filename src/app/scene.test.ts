@@ -86,6 +86,84 @@ describe('buildScene', () => {
   });
 });
 
+describe('buildScene rule steps', () => {
+  if (FIXTURE_RESULT.status !== 'ok') throw new Error('fixture must be ok');
+  const ok = FIXTURE_RESULT;
+  const at = (step: AppState['step'], shown: 'A' | 'B' = 'B'): ReturnType<typeof buildScene> =>
+    buildScene(stateAfter([...withRoad, { type: 'showStage', stage: step }, { type: 'showDesign', regime: shown }]), ok);
+
+  // AC-50: the default step draws the final envelope and the design.
+  it('AC-50 draws the final envelope and the design on the last step', () => {
+    const scene = at('far-cap');
+    expect(scene.envelope).toBe(ok.regimes.B.envelope.blocks);
+    expect(scene.setbackOutline).toBe(ok.regimes.B.envelope.setbackOutline);
+    expect(scene.design).not.toBeNull();
+  });
+
+  // AC-51: the plot step shows only the plot edges.
+  it('AC-51 draws no envelope, outline or design on the plot step', () => {
+    const scene = at('plot');
+    expect(scene.envelope).toEqual([]);
+    expect(scene.setbackOutline).toBeNull();
+    expect(scene.design).toBeNull();
+    expect(scene.edges).toHaveLength(4);
+  });
+
+  // AC-52: the building-line step draws the plot without the road strip as a block.
+  it('AC-52 draws one block from the ground for the road building line step, without the design', () => {
+    const scene = at('building-line');
+    expect(scene.envelope).toHaveLength(1);
+    expect(scene.envelope[0].baseM).toBe(0);
+    expect(scene.envelope[0].topM).toBeGreaterThan(0);
+    expect(scene.setbackOutline).not.toBeNull();
+    expect(scene.design).toBeNull();
+  });
+
+  // AC-53: the setback step uses the regime's own outline, so it differs between designs.
+  it('AC-53 draws the setback outline of the shown regime as a block on the setbacks step', () => {
+    for (const regime of ['A', 'B'] as const) {
+      const scene = at('setbacks', regime);
+      expect(scene.setbackOutline).toBe(ok.regimes[regime].envelope.setbackOutline);
+      expect(scene.envelope).toHaveLength(1);
+      expect(scene.design).toBeNull();
+    }
+  });
+
+  // AC-54: the height-plane step draws the stepped envelope but not the design.
+  it('AC-54 draws the stepped envelope without the design on the height plane step', () => {
+    const scene = at('height-plane');
+    expect(scene.envelope).toBe(ok.regimes.B.envelope.blocks);
+    expect(scene.design).toBeNull();
+  });
+
+  // AC-56: the step stays selected when the other design is shown.
+  it('AC-56 keeps the step when the shown design changes', () => {
+    const state = stateAfter([...withRoad, { type: 'showStage', stage: 'setbacks' }, { type: 'showDesign', regime: 'A' }]);
+    expect(state.step).toBe('setbacks');
+    expect(buildScene(state, ok).setbackOutline).toBe(ok.regimes.A.envelope.setbackOutline);
+  });
+
+  // AC-58: a regime with no buildable ground draws nothing after the setbacks, and nothing throws.
+  it('AC-58 draws no envelope on later steps for a regime with no buildable area', () => {
+    const unbuildable: EvaluateResult = {
+      ...ok,
+      regimes: { ...ok.regimes, A: { ...ok.regimes.A, envelope: { ...ok.regimes.A.envelope, buildable: false } } },
+    };
+    for (const step of ['setbacks', 'height-plane', 'far-cap'] as const) {
+      const state = stateAfter([...withRoad, { type: 'showStage', stage: step }]);
+      const scene = buildScene(state, unbuildable);
+      expect(scene.setbackOutline).toBeNull();
+      if (step !== 'far-cap') expect(scene.envelope).toEqual([]);
+    }
+  });
+
+  it('draws no envelope for any step while no road width is known', () => {
+    const state = stateAfter([...drawP1, { type: 'showStage', stage: 'setbacks' }]);
+    const needsRoad: EvaluateResult = { status: 'needs-road', plot: ok.plot, rules: [], warnings: [] };
+    expect(buildScene(state, needsRoad).envelope).toEqual([]);
+  });
+});
+
 describe('buildScene rubber-band preview', () => {
   const cursor: LngLat = [FIXTURE_INPUT.plot[2][0] + 0.0001, FIXTURE_INPUT.plot[2][1] + 0.0001];
   const drawing = (corners: number): AppAction[] => [

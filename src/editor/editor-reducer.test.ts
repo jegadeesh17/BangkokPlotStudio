@@ -129,7 +129,7 @@ describe('editing a closed plot', () => {
   // AC-09: clicking an edge marks it as the road frontage and a width input appears for it.
   it('AC-09 marks a clicked edge as a road with no width yet, and a second click removes it', () => {
     const marked = run([...drawSquare, { type: 'toggleRoadEdge', index: 0 }]);
-    expect(marked.roads).toEqual([{ edgeIndex: 0, widthM: null, text: '', error: null }]);
+    expect(marked.roads).toEqual([{ edgeIndex: 0, widthM: null, text: '', error: null, suggested: false }]);
     expect(editorReducer(marked, { type: 'toggleRoadEdge', index: 0 }).roads).toEqual([]);
   });
 
@@ -173,5 +173,70 @@ describe('editing a closed plot', () => {
   it('clearing the plot starts over', () => {
     const state = run([...drawSquare, { type: 'toggleRoadEdge', index: 0 }, { type: 'clearPlot' }]);
     expect(state).toEqual(INITIAL_EDITOR_STATE);
+  });
+});
+
+describe('suggested road edge', () => {
+  const suggested = (): EditorState => run([...drawSquare, { type: 'suggestRoadEdge', edgeIndex: 2 }]);
+
+  // AC-60, AC-61: the suggested edge is pre-selected with an empty width and flagged as suggested.
+  it('AC-61 pre-selects an edge with an empty width and marks it as suggested', () => {
+    expect(suggested().roads).toEqual([{ edgeIndex: 2, widthM: null, text: '', error: null, suggested: true }]);
+  });
+
+  it('ignores a suggestion before the plot is closed, once a road exists, or for an edge that does not exist', () => {
+    const open = run(SQUARE.map((point): EditorEvent => ({ type: 'addVertex', point })));
+    expect(editorReducer(open, { type: 'suggestRoadEdge', edgeIndex: 0 })).toBe(open);
+    const withRoad = run([...drawSquare, { type: 'toggleRoadEdge', index: 1 }]);
+    expect(editorReducer(withRoad, { type: 'suggestRoadEdge', edgeIndex: 0 })).toBe(withRoad);
+    const closed = run(drawSquare);
+    expect(editorReducer(closed, { type: 'suggestRoadEdge', edgeIndex: 9 })).toBe(closed);
+    expect(editorReducer(closed, { type: 'suggestRoadEdge', edgeIndex: -1 })).toBe(closed);
+  });
+
+  // AC-62: clicking another edge replaces the suggestion; clicking the suggested edge removes it.
+  it('AC-62 replaces the suggestion when another edge is clicked, and removes it when the suggested edge is clicked', () => {
+    const replaced = editorReducer(suggested(), { type: 'toggleRoadEdge', index: 0 });
+    expect(replaced.roads).toEqual([{ edgeIndex: 0, widthM: null, text: '', error: null, suggested: false }]);
+    expect(editorReducer(suggested(), { type: 'toggleRoadEdge', index: 2 }).roads).toEqual([]);
+  });
+
+  it('keeps the suggestion until a valid width is typed on it', () => {
+    const invalid = editorReducer(suggested(), { type: 'setRoadWidthText', edgeIndex: 2, text: 'abc' });
+    expect(invalid.roads[0].suggested).toBe(true);
+    const valid = editorReducer(suggested(), { type: 'setRoadWidthText', edgeIndex: 2, text: '12' });
+    expect(valid.roads[0]).toMatchObject({ widthM: 12, suggested: false });
+  });
+
+  // AC-65: dragging a corner never adds or replaces a road.
+  it('AC-65 does not change the roads when a vertex is dragged', () => {
+    const dragged = editorReducer(suggested(), { type: 'moveVertex', index: 0, point: [100.5, 13.6999] });
+    expect(dragged.roads).toEqual(suggested().roads);
+  });
+});
+
+describe('loading a plot', () => {
+  const load = (roads: { edgeIndex: number; widthM: number | null }[]): EditorEvent => ({ type: 'loadPlot', vertices: SQUARE, roads });
+
+  it('replaces the current plot and roads with a closed plot and its road widths', () => {
+    const before = run([...drawSquare, { type: 'toggleRoadEdge', index: 3 }]);
+    const after = editorReducer(before, load([{ edgeIndex: 0, widthM: 12.5 }]));
+    expect(after.closed).toBe(true);
+    expect(after.vertices).toEqual(SQUARE);
+    expect(after.roads).toEqual([{ edgeIndex: 0, widthM: 12.5, text: '12.5', error: null, suggested: false }]);
+  });
+
+  it('keeps a road without a width as an empty box', () => {
+    expect(editorReducer(INITIAL_EDITOR_STATE, load([{ edgeIndex: 1, widthM: null }])).roads[0]).toMatchObject({ widthM: null, text: '' });
+  });
+
+  it('ignores a plot with too few vertices, a road edge that is not on the plot, a repeated edge or a third road', () => {
+    const start = run(drawSquare);
+    expect(editorReducer(start, { type: 'loadPlot', vertices: SQUARE.slice(0, 2), roads: [] })).toBe(start);
+    expect(editorReducer(start, load([{ edgeIndex: 4, widthM: 12 }]))).toBe(start);
+    expect(editorReducer(start, load([{ edgeIndex: -1, widthM: 12 }]))).toBe(start);
+    expect(editorReducer(start, load([{ edgeIndex: 0, widthM: 12 }, { edgeIndex: 0, widthM: 8 }]))).toBe(start);
+    expect(editorReducer(start, load([{ edgeIndex: 0, widthM: 12 }, { edgeIndex: 1, widthM: 8 }, { edgeIndex: 2, widthM: 8 }]))).toBe(start);
+    expect(editorReducer(start, { type: 'loadPlot', vertices: [[Number.NaN, 13.7], ...SQUARE.slice(1)], roads: [] })).toBe(start);
   });
 });

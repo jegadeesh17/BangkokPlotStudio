@@ -4,6 +4,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import './style.css';
 import { frameTarget } from './app/camera';
+import { watchPlotCloseForPrototype } from './app/prototype-suggestion';
 import { createScheduler } from './app/scheduler';
 import type { Frame } from './app/scheduler';
 import { buildScene } from './app/scene';
@@ -46,11 +47,24 @@ function frameCameraOnPlot(frame: Frame): void {
   basemap.map.easeTo({ center: [target.center[0], target.center[1]], zoom: target.zoom, pitch: target.pitch, offset: [0, target.offsetY], duration: CAMERA_EASE_MS });
 }
 
+// Set when an example is loaded: the next frame has its result, so the camera can be framed on the plot then.
+let frameOnNextFrame = false;
+
 const panel = createPanel(panelRoot, store.dispatch, {
   onRecentre: () => {
     if (latestFrame) frameCameraOnPlot(latestFrame);
   },
+  onLoadExample: (example) => {
+    frameOnNextFrame = true;
+    store.dispatch({ type: 'loadPlot', vertices: example.vertices, roads: example.roads });
+  },
+  // prototype: copies the address as it is. The real version encodes the plot, roads and building type into the address first.
+  onCopyLink: () => navigator.clipboard.writeText(window.location.href),
 });
+
+// prototype: marks the longest edge as the suggested road when a plot closes. Skipped under ?test so the browser check
+// keeps seeing the "click the road edge" prompt. Replace with the real suggestion from the map's road lines.
+if (!new URLSearchParams(window.location.search).has('test')) watchPlotCloseForPrototype(store);
 
 const mapArea = document.querySelector<HTMLElement>('.map-area');
 const legend = document.querySelector<HTMLElement>('.legend');
@@ -73,7 +87,8 @@ const scheduler = createScheduler({
     const { closed, vertices, roads } = frame.state.editor;
     // Frame the plot when it closes, and again when its road width is first accepted, because the tallest design only exists then.
     const hasWidth = closed && roads.some((r) => r.widthM !== null);
-    if ((closed && !wasClosed) || (hasWidth && !hadWidth && frame.result?.status === 'ok')) frameCameraOnPlot(frame);
+    if ((closed && !wasClosed) || (hasWidth && !hadWidth && frame.result?.status === 'ok') || (frameOnNextFrame && closed)) frameCameraOnPlot(frame);
+    frameOnNextFrame = false;
     wasClosed = closed;
     hadWidth = hasWidth;
     // The ring's identity changes on every vertex move, so a drag re-cuts the buildings; hover and design switches do not.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatArea, formatLength, formatMetres, formatRequirement, formatValue, superscriptUnits } from './format';
+import { formatArea, formatLength, formatMetres, formatRequirement, formatThaiArea, formatValue, formatVolume, superscriptUnits } from './format';
 
 describe('number formatting', () => {
   // AC-13: the headline limit for P1 reads 16,000 m².
@@ -40,5 +40,42 @@ describe('number formatting', () => {
 
   it('turns the engine’s "m2" into m² without touching other words', () => {
     expect(superscriptUnits('Floor area under 10,000 m2 on a 3 m2x plot, m2')).toBe('Floor area under 10,000 m² on a 3 m2x plot, m²');
+  });
+});
+
+describe('Thai land units', () => {
+  // AC-66: plot P1 reads 1 rai 1 ngan 0 sq wah.
+  it('AC-66 shows 2,000 m² as 1 rai 1 ngan 0 sq wah', () => {
+    expect(formatThaiArea(2000)).toBe('1 rai 1 ngan 0 sq wah');
+  });
+
+  // AC-67
+  it('AC-67 shows 1,000 m² as 0 rai 2 ngan 50 sq wah', () => {
+    expect(formatThaiArea(1000)).toBe('0 rai 2 ngan 50 sq wah');
+  });
+
+  // AC-68: round to whole square wah first, so the split never shows 100 sq wah or 4 ngan.
+  it('AC-68 rounds to whole square wah before splitting', () => {
+    expect(formatThaiArea(1999.6)).toBe('1 rai 1 ngan 0 sq wah');
+    expect(formatThaiArea(1599.9)).toBe('1 rai 0 ngan 0 sq wah');
+    expect(formatThaiArea(399.9)).toBe('0 rai 1 ngan 0 sq wah');
+  });
+
+  it('splits a larger plot into rai, ngan and square wah', () => {
+    // 3,700 m² = 925 sq wah = 2 rai (800) + 1 ngan (100) + 25 sq wah.
+    expect(formatThaiArea(3700)).toBe('2 rai 1 ngan 25 sq wah');
+    expect(formatThaiArea(4)).toBe('0 rai 0 ngan 1 sq wah');
+  });
+
+  it('reads zero for an area that is zero, negative or not a number', () => {
+    expect(formatThaiArea(0)).toBe('0 rai 0 ngan 0 sq wah');
+    expect(formatThaiArea(-5)).toBe('0 rai 0 ngan 0 sq wah');
+    expect(formatThaiArea(Number.NaN)).toBe('0 rai 0 ngan 0 sq wah');
+  });
+});
+
+describe('volume formatting', () => {
+  it('formats cubic metres with a thousands separator', () => {
+    expect(formatVolume(51234.4)).toBe('51,234 m³');
   });
 });

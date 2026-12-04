@@ -1,12 +1,18 @@
 // The side panel: guidance, road widths, the rules list, and both designs with their checklists.
 // Built with plain DOM. Each section is rebuilt only when what it shows changes, so typing in the road-width box is never interrupted.
-import type { AppAction, AppState, Regime } from '../app/store';
+import { EXAMPLES, findExample } from '../app/examples';
+import type { ExamplePlot } from '../app/examples';
+// prototype: the stage ids, labels and derivation come from the stand-in adapter until the engine supplies stages.
+import { prototypeStages, STAGE_IDS, STAGE_LABELS } from '../app/prototype-stages';
+import type { EnvelopeStageId } from '../app/prototype-stages';
+import type { AppAction, AppState, BuildingType, Regime } from '../app/store';
 import type { Frame } from '../app/scheduler';
 import { MAX_VERTICES } from '../editor/editor-reducer';
 import type { CheckLine, Design, EvaluateResult, Issue, RuleLine } from '../rules';
 import { h } from './dom';
 import type { Child } from './dom';
-import { formatArea, formatLength, formatMetres, formatRequirement, formatValue, superscriptUnits } from './format';
+import { formatArea, formatLength, formatMetres, formatRequirement, formatThaiArea, formatValue, superscriptUnits } from './format';
+import { stageCaption } from './stepper';
 import { designLabel, designVerdict, tooSmallMessage } from './verdict';
 
 export interface Panel {
@@ -18,7 +24,16 @@ type Dispatch = (action: AppAction) => void;
 export interface PanelOptions {
   /** Moves the camera back to the plot; the panel button calls it. */
   onRecentre(): void;
+  /** Loads an example plot and frames the camera on it. */
+  onLoadExample(example: ExamplePlot): void;
+  /** Copies the shareable link; rejects when the browser refuses. */
+  onCopyLink(): Promise<void>;
 }
+
+const BUILDING_TYPES: readonly { value: BuildingType; label: string }[] = [
+  { value: 'condominium', label: 'Condominium' },
+  { value: 'office', label: 'Office' },
+];
 
 const REGIMES: readonly Regime[] = ['A', 'B'];
 
@@ -32,6 +47,7 @@ interface DesignsView {
 interface RoadRow {
   el: HTMLElement;
   title: HTMLElement;
+  suggestedTag: HTMLElement;
   hint: HTMLElement;
   input: HTMLInputElement;
   error: HTMLElement;
@@ -44,12 +60,36 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
   const roadsEl = h('section', { class: 'block roads', hidden: true, 'aria-labelledby': 'roads-heading' });
   const roadList = h('div', { class: 'road-list' });
   roadsEl.append(h('h2', { id: 'roads-heading' }, 'Road frontage'), roadList);
+  const typeInputs = new Map<string, HTMLInputElement>();
   const buildingTypeEl = h(
     'div',
-    { class: 'building-type' },
-    h('span', { class: 'label' }, 'Building type'),
-    h('strong', {}, 'Condominium'),
+    { class: 'choice-group building-type', role: 'radiogroup', 'aria-labelledby': 'building-type-label' },
+    h('p', { id: 'building-type-label', class: 'group-label' }, 'Building type'),
+    h(
+      'div',
+      { class: 'choice-row two' },
+      ...BUILDING_TYPES.map(({ value, label }) => {
+        const option = radioOption('building-type', value, 'seg-choice', label);
+        typeInputs.set(value, option.input);
+        return option.label;
+      }),
+    ),
   );
+  // prototype: the engine does not model office yet, so say so next to the control. Remove with the other prototype pieces.
+  // TODO(prototype): delete this note once the engine evaluates the office rules.
+  const officeNote = h('p', { class: 'callout notice prototype-note', hidden: true, role: 'status' }, 'Office rules arrive in the build');
+  const examplesEl = h(
+    'section',
+    { class: 'examples', 'aria-labelledby': 'examples-heading' },
+    h('h2', { id: 'examples-heading', class: 'small-heading' }, 'Try an example plot'),
+    h(
+      'div',
+      { class: 'example-list' },
+      ...EXAMPLES.map((example) => h('button', { type: 'button', class: 'btn', 'data-action': 'example', 'data-example': example.id }, example.label)),
+    ),
+  );
+  const linkAnnouncer = h('p', { class: 'sr-only', role: 'status' });
+  const stepper = createStepper();
   const resultsEl = h('div', { class: 'results' });
 
   root.append(
@@ -60,10 +100,13 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
       h('p', { class: 'sub' }, 'Zone ย.10-7, Sukhumvit Soi 16–24'),
     ),
     buildingTypeEl,
+    officeNote,
+    examplesEl,
     stepEl,
     messagesEl,
     roadsEl,
     resultsEl,
+    linkAnnouncer,
   );
 
   root.addEventListener('click', (event) => {
@@ -75,6 +118,10 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
     else if (action === 'clear') dispatch({ type: 'clearPlot' });
     else if (action === 'show-A' || action === 'show-B') dispatch({ type: 'showDesign', regime: action.slice(-1) as Regime });
     else if (action === 'recentre') options.onRecentre();
+    else if (action === 'example') {
+      const example = findExample(button.dataset.example ?? '');
+      if (example) options.onLoadExample(example);
+    } else if (action === 'copy-link') void copyLink(button);
     else if (action === 'remove-road') dispatch({ type: 'toggleRoadEdge', index: Number(button.dataset.edge) });
   });
   // Tabs: arrow keys move between them and select as they go; Home and End jump to the first and last.
@@ -92,6 +139,18 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
     dispatch({ type: 'showDesign', regime: REGIMES[next] });
     designsView.tabs[REGIMES[next]].focus();
   });
+  // Native radio groups give arrow-key movement; the store is told when the selection changes.
+  root.addEventListener('change', (event) => {
+    const input = event.target as HTMLInputElement;
+    if (input.type !== 'radio' || !input.checked) return;
+    if (input.name === 'building-type') {
+      const type = BUILDING_TYPES.find((t) => t.value === input.value);
+      if (type) dispatch({ type: 'setBuildingType', buildingType: type.value });
+    } else if (input.name === 'rule-step') {
+      const stage = STAGE_IDS.find((id) => id === input.value);
+      if (stage) dispatch({ type: 'showStage', stage });
+    }
+  });
   root.addEventListener('input', (event) => {
     const input = event.target as HTMLInputElement;
     if (input.dataset.roadEdge === undefined) return;
@@ -107,7 +166,7 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
 
   function renderStep(state: AppState, result: EvaluateResult | null, error: string | null): void {
     const { vertices, closed, roads } = state.editor;
-    const key = JSON.stringify([vertices.length, closed, roads.length, roads.some((r) => r.widthM !== null), summary(result), error !== null]);
+    const key = JSON.stringify([vertices.length, closed, roads.length, roads.some((r) => r.widthM !== null), roads.some((r) => r.suggested), summary(result), error !== null]);
     if (key === lastStep) return;
     lastStep = key;
 
@@ -152,16 +211,20 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
           h(
             'dl',
             { class: 'facts' },
-            h('div', {}, h('dt', {}, 'Area'), h('dd', {}, formatArea(facts.areaM2))),
+            h('div', {}, h('dt', {}, 'Area'), h('dd', {}, formatArea(facts.areaM2), h('span', { class: 'thai-area' }, formatThaiArea(facts.areaM2)))),
             h('div', {}, h('dt', {}, 'Perimeter'), h('dd', {}, formatLength(facts.perimeterM))),
           ),
         needsRoad &&
           h(
             'p',
             { class: 'prompt' },
-            roads.length === 0 ? 'Click the plot edge that faces the road.' : 'Enter the width of the road below.',
+            roads.length === 0
+              ? 'Click the plot edge that faces the road.'
+              : roads.some((r) => r.suggested)
+                ? 'Suggested road edge. Enter its width below, or click a different edge.'
+                : 'Enter the width of the road below.',
           ),
-        h('div', { class: 'actions' }, recentreButton(), clearButton()),
+        h('div', { class: 'actions' }, recentreButton(), result?.status === 'ok' && copyLinkButton(), clearButton()),
       );
     }
     stepEl.replaceChildren(...children.filter(isNode));
@@ -206,13 +269,15 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
       // which would drop the user out of the road-width box after every keystroke.
       if (roadList.children[order] !== row.el) roadList.insertBefore(row.el, roadList.children[order] ?? null);
       row.title.textContent = `Road ${order + 1}`;
+      row.suggestedTag.hidden = !road.suggested;
       const length = lengths[road.edgeIndex];
       row.hint.textContent = `Plot edge ${road.edgeIndex + 1}${length === undefined ? '' : `, ${formatLength(length)} long`}`;
       if (document.activeElement !== row.input && row.input.value !== road.text) row.input.value = road.text;
       row.error.textContent = road.error ?? '';
       row.error.hidden = road.error === null;
       row.input.setAttribute('aria-invalid', road.error === null ? 'false' : 'true');
-      if (created) row.input.focus();
+      // A box that still needs a width takes focus; a loaded example already has its widths, so focus stays where the user clicked.
+      if (created && road.widthM === null) row.input.focus();
     });
   }
 
@@ -234,7 +299,7 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
     }
     const children: Node[] = [];
     if (result.status === 'ok') {
-      const section = designsSection(result);
+      const section = designsSection(result, stepper.el);
       designsView = section.view;
       children.push(section.el);
     }
@@ -265,10 +330,103 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
 
   return {
     render({ state, result, error }) {
+      syncBuildingType(state.buildingType);
       renderStep(state, result, error);
       renderMessages(state, result, error);
       renderRoads(state, result, error);
       renderResults(state, result);
+      syncStepper(state, result);
+    },
+  };
+
+  function syncBuildingType(type: BuildingType): void {
+    for (const [value, input] of typeInputs) input.checked = value === type;
+    officeNote.hidden = type !== 'office';
+  }
+
+  function syncStepper(state: AppState, result: EvaluateResult | null): void {
+    const { vertices, roads } = state.editor;
+    const inputs = roads.flatMap((r) => (r.widthM === null ? [] : [{ edgeIndex: r.edgeIndex, widthM: r.widthM }]));
+    // prototype: the stages are derived from the final envelope until the engine returns its own.
+    const stages = prototypeStages(vertices, inputs, result, state.shown);
+    const stage = stages.find((s) => s.id === state.step);
+    stepper.update(state.step, stage ? stageCaption(stage, state.shown) : '');
+  }
+
+  // The link is whatever address the page has now; the button says what happened and goes back after a moment.
+  async function copyLink(button: HTMLElement): Promise<void> {
+    const original = button.textContent ?? 'Copy link';
+    let message = 'Link copied';
+    try {
+      await options.onCopyLink();
+    } catch (cause) {
+      console.error('Copying the link failed', cause);
+      message = 'Could not copy the link';
+    }
+    button.textContent = message;
+    button.classList.toggle('is-failed', message !== 'Link copied');
+    linkAnnouncer.textContent = message;
+    window.setTimeout(() => {
+      button.textContent = original;
+      button.classList.remove('is-failed');
+      linkAnnouncer.textContent = '';
+    }, LINK_MESSAGE_MS);
+  }
+}
+
+const LINK_MESSAGE_MS = 2200;
+
+function copyLinkButton(): HTMLElement {
+  return h('button', { type: 'button', class: 'btn copy-link', 'data-action': 'copy-link' }, 'Copy link');
+}
+
+/** One option of a native radio group, drawn as a button. The input stays in the page so arrow keys and screen readers work. */
+function radioOption(name: string, value: string, className: string, ...content: Child[]): { label: HTMLLabelElement; input: HTMLInputElement } {
+  const input = h('input', { type: 'radio', name, value, class: 'choice-input' });
+  const label = h('label', { class: `choice ${className}` }, input, h('span', { class: 'choice-face' }, ...content));
+  return { label, input };
+}
+
+interface Stepper {
+  el: HTMLElement;
+  update(step: EnvelopeStageId, caption: string): void;
+}
+
+/** The rule stepper: five radio steps in order, and a one-line caption for the selected one. Built once and moved into the designs section. */
+function createStepper(): Stepper {
+  const inputs = new Map<EnvelopeStageId, HTMLInputElement>();
+  const faces = new Map<EnvelopeStageId, HTMLElement>();
+  const options = STAGE_IDS.map((id, i) => {
+    const option = radioOption('rule-step', id, 'step-choice', h('span', { class: 'step-num' }, String(i + 1)), h('span', { class: 'step-name' }, STAGE_LABELS[id]));
+    inputs.set(id, option.input);
+    faces.set(id, option.label);
+    return option.label;
+  });
+  const caption = h('p', { class: 'step-caption', 'aria-live': 'polite' });
+  const el = h(
+    'div',
+    { class: 'choice-group stepper', role: 'radiogroup', 'aria-labelledby': 'stepper-label' },
+    h('p', { id: 'stepper-label', class: 'group-label' }, 'Apply the rules one at a time'),
+    h('div', { class: 'choice-row five' }, ...options),
+    caption,
+    // prototype: the captions use placeholder figures until the engine supplies the stages.
+    h('p', { class: 'tag prototype-tag' }, 'Prototype figures'),
+  );
+  let lastCaption = '';
+  return {
+    el,
+    update(step, text) {
+      const selected = STAGE_IDS.indexOf(step);
+      STAGE_IDS.forEach((id, i) => {
+        const input = inputs.get(id);
+        if (input) input.checked = i === selected;
+        // The rules up to the selected step are the ones applied to what the map shows.
+        faces.get(id)?.classList.toggle('is-applied', i <= selected);
+      });
+      if (text !== lastCaption) {
+        lastCaption = text;
+        caption.textContent = text;
+      }
     },
   };
 }
@@ -290,6 +448,8 @@ function issueList(issues: readonly Issue[]): HTMLElement {
 function createRoadRow(edgeIndex: number): RoadRow {
   const id = `road-width-${edgeIndex}`;
   const title = h('span', { class: 'road-title' });
+  // prototype: only the label is real; today the longest edge is marked, the real detection comes later.
+  const suggestedTag = h('span', { class: 'tag suggested', hidden: true }, 'Suggested');
   const hint = h('span', { class: 'road-hint' });
   const input = h('input', {
     id,
@@ -303,7 +463,7 @@ function createRoadRow(edgeIndex: number): RoadRow {
   const el = h(
     'div',
     { class: 'road-row' },
-    h('div', { class: 'road-head' }, title, hint),
+    h('div', { class: 'road-head' }, h('div', { class: 'road-id' }, title, suggestedTag), hint),
     h(
       'div',
       { class: 'road-field' },
@@ -313,7 +473,7 @@ function createRoadRow(edgeIndex: number): RoadRow {
     ),
     error,
   );
-  return { el, title, hint, input, error };
+  return { el, title, suggestedTag, hint, input, error };
 }
 
 // A rule that depends on the road shows no figure until a width is entered; say what is missing instead of a bare dash.
@@ -343,7 +503,7 @@ function rulesSection(rules: readonly RuleLine[]): HTMLElement {
   );
 }
 
-function designsSection(result: Extract<EvaluateResult, { status: 'ok' }>): { el: HTMLElement; view: DesignsView } {
+function designsSection(result: Extract<EvaluateResult, { status: 'ok' }>, stepperEl: HTMLElement): { el: HTMLElement; view: DesignsView } {
   const tabs = {} as Record<Regime, HTMLElement>;
   const verdicts = {} as Record<Regime, HTMLElement>;
   const panels = {} as Record<Regime, HTMLElement>;
@@ -384,6 +544,7 @@ function designsSection(result: Extract<EvaluateResult, { status: 'ok' }>): { el
     h('p', { class: 'muted' }, 'Pick a design to see its envelope on the map and its checklist below.'),
     h('div', { class: 'segmented', role: 'tablist', 'aria-label': 'Design shown on the map' }, ...REGIMES.map((r) => tabs[r])),
     h('ul', { class: 'verdicts' }, ...REGIMES.map((r) => verdicts[r])),
+    stepperEl,
     ...REGIMES.map((r) => panels[r]),
   );
   return { el, view: { tabs, verdicts, panels } };

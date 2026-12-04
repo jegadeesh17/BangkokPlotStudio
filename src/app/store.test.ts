@@ -25,6 +25,51 @@ describe('appReducer', () => {
   });
 });
 
+describe('building type and rule step', () => {
+  const square = [[100.5, 13.7], [100.501, 13.7], [100.501, 13.701], [100.5, 13.701]] as const;
+
+  // AC-40: Condominium is selected when the tool opens; AC-49: the last step is selected by default.
+  it('AC-40 AC-49 opens on Condominium and on the last step', () => {
+    expect(INITIAL_APP_STATE.buildingType).toBe('condominium');
+    expect(INITIAL_APP_STATE.step).toBe('far-cap');
+  });
+
+  it('switches the building type and the step, and returns the same state when nothing changes', () => {
+    const office = appReducer(INITIAL_APP_STATE, { type: 'setBuildingType', buildingType: 'office' });
+    expect(office.buildingType).toBe('office');
+    expect(appReducer(office, { type: 'setBuildingType', buildingType: 'office' })).toBe(office);
+    const stepped = appReducer(office, { type: 'showStage', stage: 'setbacks' });
+    expect(stepped.step).toBe('setbacks');
+    expect(appReducer(stepped, { type: 'showStage', stage: 'setbacks' })).toBe(stepped);
+  });
+
+  // AC-41, AC-56, AC-57: the plot, the chosen step and the shown design survive a type switch.
+  it('AC-41 AC-57 keeps the plot, roads, step and shown design when the building type changes', () => {
+    let state = appReducer(INITIAL_APP_STATE, { type: 'loadPlot', vertices: square, roads: [{ edgeIndex: 0, widthM: 12 }] });
+    state = appReducer(state, { type: 'showStage', stage: 'height-plane' });
+    state = appReducer(state, { type: 'showDesign', regime: 'B' });
+    const after = appReducer(state, { type: 'setBuildingType', buildingType: 'office' });
+    expect(after.editor).toBe(state.editor);
+    expect(after.step).toBe('height-plane');
+    expect(after.shown).toBe('B');
+  });
+
+  // AC-71: an example replaces the plot and roads and keeps the selected building type.
+  it('AC-71 loading a plot without a building type keeps the selected one, and a link can set it', () => {
+    const office = appReducer(INITIAL_APP_STATE, { type: 'setBuildingType', buildingType: 'office' });
+    const loaded = appReducer(office, { type: 'loadPlot', vertices: square, roads: [{ edgeIndex: 0, widthM: 12 }] });
+    expect(loaded.buildingType).toBe('office');
+    expect(loaded.editor.closed).toBe(true);
+    const fromLink = appReducer(loaded, { type: 'loadPlot', vertices: square, roads: [], buildingType: 'condominium' });
+    expect(fromLink.buildingType).toBe('condominium');
+  });
+
+  it('ignores a plot that cannot be loaded and keeps the building type', () => {
+    const state = appReducer(INITIAL_APP_STATE, { type: 'setBuildingType', buildingType: 'office' });
+    expect(appReducer(state, { type: 'loadPlot', vertices: square.slice(0, 2), roads: [], buildingType: 'condominium' })).toBe(state);
+  });
+});
+
 describe('createStore', () => {
   it('notifies subscribers only when the state changes, and stops after unsubscribe', () => {
     const store = createStore();

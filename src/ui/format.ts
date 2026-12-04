@@ -17,6 +17,27 @@ export function formatArea(m2: number): string {
   return `${num(INTEGER, m2)}${NBSP}m²`;
 }
 
+export function formatVolume(m3: number): string {
+  return `${num(INTEGER, m3)}${NBSP}m³`;
+}
+
+const SQ_WAH_PER_NGAN = 100;
+const SQ_WAH_PER_RAI = 400;
+const M2_PER_SQ_WAH = 4;
+
+/**
+ * A plot area in Thai land units, for example "1 rai 1 ngan 0 sq wah". The area is rounded to whole square wah first
+ * (1 sq wah = 4 m²) and only then split, so a remainder of "100 sq wah" or "4 ngan" never appears.
+ */
+export function formatThaiArea(areaM2: number): string {
+  const total = Number.isFinite(areaM2) && areaM2 > 0 ? Math.round(areaM2 / M2_PER_SQ_WAH) : 0;
+  const rai = Math.floor(total / SQ_WAH_PER_RAI);
+  const remainder = total % SQ_WAH_PER_RAI;
+  const ngan = Math.floor(remainder / SQ_WAH_PER_NGAN);
+  const sqWah = remainder % SQ_WAH_PER_NGAN;
+  return `${rai}${NBSP}rai ${ngan}${NBSP}ngan ${sqWah}${NBSP}sq wah`;
+}
+
 export function formatMetres(m: number): string {
   return `${num(TWO_DECIMALS, m)}${NBSP}m`;
 }

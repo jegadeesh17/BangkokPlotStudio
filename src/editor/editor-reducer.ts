@@ -14,6 +14,8 @@ export interface RoadState {
   /** What the user typed, kept so the box shows their input after an error. */
   text: string;
   error: string | null;
+  /** True while the edge was picked for the user and they have not yet typed a valid width on it. */
+  suggested: boolean;
 }
 
 export interface EditorState {
@@ -35,7 +37,11 @@ export type EditorEvent =
   | { type: 'moveVertex'; index: number; point: LngLat }
   | { type: 'toggleRoadEdge'; index: number }
   | { type: 'setRoadWidthText'; edgeIndex: number; text: string }
-  | { type: 'clearPlot' };
+  | { type: 'clearPlot' }
+  /** Replaces the whole plot with a closed one, for example an example plot. Ignored when the plot or roads are not valid. */
+  | { type: 'loadPlot'; vertices: readonly LngLat[]; roads: readonly { edgeIndex: number; widthM: number | null }[] }
+  /** Pre-selects an edge as the road. Ignored unless the plot is closed and has no road yet. */
+  | { type: 'suggestRoadEdge'; edgeIndex: number };
 
 export const INITIAL_EDITOR_STATE: EditorState = { vertices: [], closed: false, roads: [], notice: null, cursor: null };
 
@@ -92,10 +98,16 @@ export function editorReducer(state: EditorState, event: EditorEvent): EditorSta
       if (state.roads.some((r) => r.edgeIndex === event.index)) {
         return { ...state, roads: state.roads.filter((r) => r.edgeIndex !== event.index), notice: null };
       }
+      // Clicking another edge while a suggestion is unconfirmed swaps the suggestion for the clicked edge.
+      const unconfirmed = state.roads.filter((r) => r.suggested);
+      if (unconfirmed.length > 0) {
+        const road: RoadState = { edgeIndex: event.index, widthM: null, text: '', error: null, suggested: false };
+        return { ...state, roads: [...state.roads.filter((r) => !r.suggested), road], notice: null };
+      }
       if (state.roads.length >= MAX_ROADS) {
         return { ...state, notice: `At most ${MAX_ROADS} road edges. Click a highlighted edge to remove it first.` };
       }
-      const road: RoadState = { edgeIndex: event.index, widthM: null, text: '', error: null };
+      const road: RoadState = { edgeIndex: event.index, widthM: null, text: '', error: null, suggested: false };
       return { ...state, roads: [...state.roads, road], notice: null };
     }
 
@@ -105,12 +117,34 @@ export function editorReducer(state: EditorState, event: EditorEvent): EditorSta
       const parsed = parseRoadWidth(event.text);
       // An invalid entry keeps the previous width, so the results on screen stay put until the box holds a valid number.
       const next: RoadState = parsed.ok
-        ? { ...target, text: event.text, widthM: parsed.widthM, error: null }
+        ? { ...target, text: event.text, widthM: parsed.widthM, error: null, suggested: false }
         : { ...target, text: event.text, error: event.text.trim() === '' ? 'Enter the road width in metres.' : parsed.message };
       return { ...state, roads: state.roads.map((r) => (r === target ? next : r)) };
     }
 
     case 'clearPlot':
       return state === INITIAL_EDITOR_STATE ? state : INITIAL_EDITOR_STATE;
+
+    case 'loadPlot': {
+      const { vertices, roads } = event;
+      if (vertices.length < MIN_VERTICES || vertices.length > MAX_VERTICES || !vertices.every(validPoint)) return state;
+      if (roads.length > MAX_ROADS) return state;
+      const edges = roads.map((r) => r.edgeIndex);
+      if (edges.some((e) => !Number.isInteger(e) || e < 0 || e >= vertices.length) || new Set(edges).size !== edges.length) return state;
+      const loaded: RoadState[] = roads.map((r) => ({
+        edgeIndex: r.edgeIndex,
+        widthM: r.widthM,
+        text: r.widthM === null ? '' : String(r.widthM),
+        error: null,
+        suggested: false,
+      }));
+      return { vertices: [...vertices], closed: true, roads: loaded, notice: null, cursor: null };
+    }
+
+    case 'suggestRoadEdge': {
+      if (!state.closed || state.roads.length > 0 || event.edgeIndex < 0 || event.edgeIndex >= state.vertices.length) return state;
+      const road: RoadState = { edgeIndex: event.edgeIndex, widthM: null, text: '', error: null, suggested: true };
+      return { ...state, roads: [road] };
+    }
   }
 }
