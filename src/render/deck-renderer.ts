@@ -25,6 +25,10 @@ interface FloorExtrusion extends Extrusion {
 // The editing handles stay visible and grabbable even where a building stands in front of the ground.
 const ALWAYS_ON_TOP = { depthCompare: 'always' } as const;
 
+// Zone outline width and its light halo, in screen pixels. Kept below the plot edges (4 to 8 px) so they stay the focus.
+const ZONE_LINE_PX = 3;
+const ZONE_CASING_PX = 7;
+
 // Rubber-band line: dash and gap lengths in screen pixels.
 const DASH_PX = 9;
 const GAP_PX = 6;
@@ -120,15 +124,25 @@ export class DeckSceneRenderer implements SceneRenderer {
 
   private layers(scene: Scene): Layer[] {
     const valid = scene.plot?.valid ?? true;
-    const zoneLayer = new PathLayer<Ring>({
-      id: 'zone-outline',
-      data: scene.zone.length > 0 ? [scene.zone] : [],
-      getPath: closedPath,
-      getColor: COLOURS.zoneLine,
-      getWidth: 2,
-      widthUnits: 'pixels',
-      pickable: false,
-    });
+    // Drawn through buildings like the plot edges, but first, so edges, handles and the preview always paint over it.
+    // Once a plot is closed it fades, so the plot reads first.
+    const zoneFaded = scene.plot?.closed === true;
+    const zoneData = scene.zone.length > 0 ? [scene.zone] : [];
+    const zoneLayer = (id: string, colour: Rgba, width: number): PathLayer<Ring> =>
+      new PathLayer<Ring>({
+        id,
+        parameters: ALWAYS_ON_TOP,
+        data: zoneData,
+        getPath: closedPath,
+        getColor: colour,
+        getWidth: width,
+        widthUnits: 'pixels',
+        jointRounded: true,
+        pickable: false,
+        updateTriggers: { getColor: [zoneFaded] },
+      });
+    const zoneCasing = zoneLayer('zone-outline-casing', zoneFaded ? COLOURS.zoneCasingFaded : COLOURS.zoneCasing, ZONE_CASING_PX);
+    const zoneLine = zoneLayer('zone-outline', zoneFaded ? COLOURS.zoneLineFaded : COLOURS.zoneLine, ZONE_LINE_PX);
 
     const setbackLayer = new PathLayer<Ring>({
       id: 'setback-outline',
@@ -214,7 +228,7 @@ export class DeckSceneRenderer implements SceneRenderer {
     });
 
     // Opaque design before the translucent envelope, so the envelope blends over it.
-    return [zoneLayer, setbackLayer, designLayer, envelopeLayer, edgeCasing, edgeLayer, ...this.previewLayers(scene.preview), handleLayer, ...this.closeHintLayers(scene.preview)];
+    return [zoneCasing, zoneLine, setbackLayer, designLayer, envelopeLayer, edgeCasing, edgeLayer, ...this.previewLayers(scene.preview), handleLayer, ...this.closeHintLayers(scene.preview)];
   }
 
   // deck.gl's dash extension is a separate package, so the dashes are cut here from the line's length on screen.

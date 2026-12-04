@@ -2,7 +2,11 @@
 export type Rgba = [number, number, number, number];
 
 export const COLOURS = {
-  zoneLine: [124, 58, 237, 200] as Rgba,
+  // Zone outline: purple (the legend swatch) on a light halo. The faded pair is used once a plot is closed, so the plot reads first.
+  zoneLine: [124, 58, 237, 255] as Rgba,
+  zoneCasing: [255, 255, 255, 230] as Rgba,
+  zoneLineFaded: [124, 58, 237, 150] as Rgba,
+  zoneCasingFaded: [255, 255, 255, 110] as Rgba,
   setbackLine: [234, 108, 0, 255] as Rgba,
   envelopeFill: [66, 153, 225, 46] as Rgba,
   envelopeEdge: [29, 100, 180, 230] as Rgba,
