@@ -19,6 +19,8 @@ const LOAD_TIMEOUT_MS = 60_000;
 
 const failures = [];
 const consoleErrors = [];
+// Any 401 or 403 from the app or its tiles would mean a sign-in or access wall (AC-01).
+const accessRefusals = [];
 const check = (ok, message) => {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${message}`);
   if (!ok) failures.push(message);
@@ -69,6 +71,9 @@ async function openApp(browser, viewport) {
     if (m.type() === 'error') consoleErrors.push(`${m.text()} ${m.location().url ?? ''}`);
   });
   page.on('pageerror', (e) => consoleErrors.push(`pageerror: ${e.message}`));
+  page.on('response', (r) => {
+    if (r.status() === 401 || r.status() === 403) accessRefusals.push(`${r.status()} ${r.url()}`);
+  });
   await page.goto(`${BASE}?test`);
   await page.waitForFunction(() => window.__plotStudio, null, { timeout: 30_000 });
   // The live tile server is occasionally slow to answer; one reload is allowed before giving up.
@@ -139,6 +144,141 @@ const buildingsTouching = (page, ring) =>
 
 const panelText = (page) => page.locator('#panel').innerText();
 
+// Screen box around a plot ring, in page pixels.
+const plotScreenBox = async (page, ring) => {
+  const box = await page.locator('#map').boundingBox();
+  const points = await page.evaluate((r) => r.map((p) => window.__plotStudio.map.project(p)), ring);
+  const xs = points.map((p) => p.x);
+  const ys = points.map((p) => p.y);
+  return {
+    x: Math.max(0, box.x + Math.min(...xs) - 10),
+    y: Math.max(0, box.y + Math.min(...ys) - 10),
+    width: Math.max(...xs) - Math.min(...xs) + 20,
+    height: Math.max(...ys) - Math.min(...ys) + 20,
+  };
+};
+
+// Pixels that are teal (the colour of a passing design): red low, green and blue both high and close together.
+const tealPixels = async (page, clip) => {
+  const shot = await page.screenshot({ clip });
+  return page.evaluate(async (b64) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${b64}`;
+    await img.decode();
+    const canvas = new OffscreenCanvas(img.width, img.height);
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0);
+    const { data } = ctx.getImageData(0, 0, img.width, img.height);
+    let n = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const [r, g, b] = [data[i], data[i + 1], data[i + 2]];
+      if (r < 90 && g > 100 && b > 100 && Math.abs(g - b) < 40) n++;
+    }
+    return n;
+  }, shot.toString('base64'));
+};
+
+// The map camera, read from the live map, so pan, zoom and orbit can be checked as changes.
+const camera = (page) =>
+  page.evaluate(() => {
+    const map = window.__plotStudio.map;
+    const c = map.getCenter();
+    return { lng: c.lng, lat: c.lat, zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch() };
+  });
+
+// Panel states the map check does not reach: each one is a different message or card the user can see (AC-05 to AC-07,
+// AC-11, AC-21, AC-25, AC-31, AC-32). Runs in its own page so the earlier plot state does not carry over.
+async function checkPanelStates(browser) {
+  const page = await openApp(browser, { width: 1440, height: 900 });
+  const dispatchAll = (actions) => page.evaluate((list) => list.forEach((a) => window.__plotStudio.dispatch(a)), actions);
+  const drawAndClose = (points) =>
+    dispatchAll([...points.map((point) => ({ type: 'addVertex', point })), { type: 'closePlot' }]);
+  const roadOn = (index, width) =>
+    dispatchAll([
+      { type: 'toggleRoadEdge', index },
+      { type: 'setRoadWidthText', edgeIndex: index, text: String(width) },
+    ]);
+  const clear = () => dispatchAll([{ type: 'clearPlot' }]);
+  const waitForPanel = (text) =>
+    page.waitForFunction((t) => document.querySelector('#panel')?.innerText.includes(t), text, { timeout: 10_000 });
+  const count = (selector) => page.locator(selector).count();
+
+  // AC-05: edges that cross are refused, with the message and no designs.
+  await drawAndClose(metresLngLatRing([[-20, -25], [20, 25], [20, -25], [-20, 25]]));
+  await waitForPanel('must not cross');
+  let text = await panelText(page);
+  check(text.includes('This plot cannot be used') && /must not cross/.test(text), 'a plot whose edges cross shows the message and no designs (AC-05)');
+  check((await count('.design')) === 0, 'no design card is shown for a plot whose edges cross (AC-05)');
+
+  // AC-06: under 100 m2 is refused and the message states the minimum.
+  await clear();
+  await drawAndClose(metresLngLatRing([[-4, -5], [4, -5], [4, 5], [-4, 5]]));
+  await waitForPanel('at least 100 m');
+  check(/at least 100 m/.test(await panelText(page)), 'an 80 m2 plot is refused with the 100 m2 minimum (AC-06)');
+
+  // AC-07: a plot outside the zone is warned about, and its results are still shown.
+  await clear();
+  await drawAndClose(P1.map(([lng, lat]) => [lng + 0.01, lat]));
+  await roadOn(0, 12);
+  await page.waitForSelector('.design', { timeout: 10_000 });
+  text = await panelText(page);
+  check(/outside zone/.test(text) && (await count('.design')) === 2, 'a plot outside the zone shows a warning and still gets both designs (AC-07)');
+
+  // AC-11: two road edges, each with its own width input.
+  await clear();
+  await drawAndClose(P1);
+  await roadOn(0, 4);
+  await roadOn(1, 16);
+  await page.waitForSelector('.road-row', { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelectorAll('.road-row input').length === 2, null, { timeout: 10_000 });
+  check((await count('.road-row')) === 2, 'two road edges each show a width input (AC-11)');
+
+  // AC-21 and AC-31: every rule shows its limit and source; every checklist line shows values and a pass or fail badge.
+  await page.waitForSelector('.rule', { timeout: 10_000 });
+  const rules = page.locator('.rule');
+  const ruleCount = await rules.count();
+  const limits = await page.locator('.rule-limit').allInnerTexts();
+  const sources = await page.locator('.rule-source').allInnerTexts();
+  check(ruleCount >= 8 && limits.length === ruleCount && sources.length === ruleCount && [...limits, ...sources].every((t) => t.trim().length > 0),
+    `each of ${ruleCount} rules shows a limit and a source (AC-21)`);
+  const checkCount = await count('.check');
+  const badges = await page.locator('.check .badge').allInnerTexts();
+  const values = await page.locator('.check-values').allInnerTexts();
+  check(
+    checkCount > 0 && badges.length === checkCount && badges.every((b) => b === 'Pass' || b === 'Fail') && values.every((v) => /Required .+\. Achieved .+\./.test(v)),
+    `each of ${checkCount} checklist lines shows required and achieved values with a pass or fail badge (AC-31)`,
+  );
+
+  // AC-32: each floor table's rows add up to its total, as displayed. The tables sit in closed <details>, so the text is
+  // read with textContent (innerText is empty for unrendered content) and must be a real number, not an empty string.
+  const tables = page.locator('.floors');
+  check((await tables.count()) === 2, 'each design shows a floor table (AC-32)');
+  const toNumber = (t) => {
+    const digits = t.replace(/[^\d]/g, '');
+    if (digits === '') throw new Error(`no number in floor table text "${t}"`);
+    return Number(digits);
+  };
+  for (let i = 0; i < (await tables.count()); i++) {
+    const table = tables.nth(i);
+    const rows = (await table.locator('tbody td.right').allTextContents()).map(toNumber);
+    const total = toNumber(await table.locator('tfoot td.right').textContent());
+    const sum = rows.reduce((a, b) => a + b, 0);
+    check(rows.length > 0 && rows.every((r) => r > 0) && sum === total && total > 1000, `floor areas in design ${i + 1} (${rows.length} floors) add up to the displayed total of ${total} m² (AC-32)`);
+  }
+
+  // AC-25: a plot whose inset is empty for Design B shows "No buildable area" on that card.
+  await clear();
+  await drawAndClose(metresLngLatRing([[-5, -10], [5, -10], [5, 10], [-5, 10]]));
+  await roadOn(0, 12);
+  await waitForPanel('No buildable area');
+  check(/No buildable area/.test(await panelText(page)), 'an unbuildable regime shows "No buildable area" (AC-25)');
+
+  await page.context().close();
+}
+
+// Metres from the map centre to longitude and latitude, for plots drawn through the test hook.
+const metresLngLatRing = (points) => points.map(metresToLngLat);
+
 async function main() {
   const server = await startPreview();
   const browser = await chromium.launch({ channel: 'chrome' });
@@ -148,6 +288,41 @@ async function main() {
     check((await panelText(page)).includes('Draw your plot'), 'panel prompts to draw a plot before anything is drawn');
     check((await page.locator('.legend').innerText()).includes('approximate'), 'legend labels the zone outline as approximate');
     check(/Condominium/.test(await panelText(page)), 'building type reads Condominium');
+
+    // AC-01: the app loads on its own origin with no sign-in form and no access refusal from the app or its tiles.
+    check(new URL(page.url()).origin === new URL(BASE).origin, 'the app stays on its own origin, with no redirect (AC-01)');
+    check((await page.locator('input[type="password"]').count()) === 0, 'no sign-in form is shown (AC-01)');
+
+    // AC-02: the map opens at the configured centre inside the zone, on OpenFreeMap tiles, with 3D building extrusions.
+    const opening = await camera(page);
+    check(Math.abs(opening.lng - CENTRE[0]) < 1e-6 && Math.abs(opening.lat - CENTRE[1]) < 1e-6, 'the map opens at the zone centre setting (AC-02)');
+    const sourceUrls = await page.evaluate(() => Object.values(window.__plotStudio.map.getStyle().sources).map((s) => s.url ?? ''));
+    check(sourceUrls.some((u) => u.includes('openfreemap.org')), 'the basemap uses OpenFreeMap tiles (AC-02)');
+    const buildingType = await page.evaluate(() => window.__plotStudio.map.getLayer('building-3d')?.type ?? null);
+    check(buildingType === 'fill-extrusion', 'buildings are 3D extrusions (AC-02)');
+
+    // AC-26: the camera can be zoomed with the wheel, panned by dragging and orbited with a right-button drag.
+    const mapBox = await page.locator('#map').boundingBox();
+    const mapMid = [mapBox.x + mapBox.width / 2, mapBox.y + mapBox.height / 2];
+    await page.mouse.move(...mapMid);
+    await page.mouse.wheel(0, -400);
+    await page.waitForTimeout(1000);
+    const zoomed = await camera(page);
+    check(zoomed.zoom > opening.zoom + 0.2, `the wheel zooms the 3D view (${opening.zoom.toFixed(2)} to ${zoomed.zoom.toFixed(2)}) (AC-26)`);
+    await page.mouse.move(mapMid[0] + 150, mapMid[1]);
+    await page.mouse.down();
+    await page.mouse.move(mapMid[0] - 150, mapMid[1], { steps: 12 });
+    await page.mouse.up();
+    await page.waitForTimeout(1000);
+    const panned = await camera(page);
+    check(Math.abs(panned.lng - zoomed.lng) > 1e-6 || Math.abs(panned.lat - zoomed.lat) > 1e-6, 'dragging pans the view (AC-26)');
+    await page.mouse.move(...mapMid);
+    await page.mouse.down({ button: 'right' });
+    await page.mouse.move(mapMid[0] + 160, mapMid[1], { steps: 12 });
+    await page.mouse.up({ button: 'right' });
+    await page.waitForTimeout(1000);
+    const orbited = await camera(page);
+    check(Math.abs(orbited.bearing - panned.bearing) > 5 || Math.abs(orbited.pitch - panned.pitch) > 2, 'a right-button drag orbits the view (AC-26)');
 
     // Plot P1 and a 12 m road through the test hook.
     await page.evaluate(
@@ -162,6 +337,7 @@ async function main() {
     await page.waitForFunction(() => document.querySelector('#panel')?.innerText.includes('Click the plot edge that faces the road'), null, { timeout: 10_000 });
     check(true, 'closed plot without a road asks for the road edge (AC-08)');
     check(!(await panelText(page)).includes('Concept designs'), 'no designs are shown before a road is chosen (AC-08)');
+    const tealBefore = await tealPixels(page, await plotScreenBox(page, P1));
 
     await page.evaluate(() => {
       const { dispatch } = window.__plotStudio;
@@ -185,6 +361,8 @@ async function main() {
     check(underP1.source > 0, `P1 sits over real buildings in the map data (${underP1.source} touching)`);
     await page.waitForFunction(() => window.__plotStudio.map.loaded(), null, { timeout: 15_000 });
     check((await buildingsTouching(page, P1)).rendered === 0, 'no real building is drawn inside the closed plot (AC-26)');
+    const tealAfter = await tealPixels(page, await plotScreenBox(page, P1));
+    check(tealAfter - tealBefore > 300, `the passing design is drawn over the plot once a road is chosen (+${tealAfter - tealBefore} teal pixels) (AC-26)`);
     await page.screenshot({ path: SHOT });
     console.log(`screenshot: ${SHOT}`);
 
@@ -307,6 +485,8 @@ async function main() {
     await page.waitForSelector('.design', { timeout: 10_000 });
     check(true, 'typing a width shows the designs');
 
+    await checkPanelStates(browser);
+
     // Layout at phone width: no horizontal scroll.
     const phone = await openApp(browser, { width: 390, height: 844 });
     const overflow = await phone.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
@@ -318,6 +498,7 @@ async function main() {
     server.kill();
   }
 
+  check(accessRefusals.length === 0, `no 401 or 403 from the app or its tiles${accessRefusals.length ? `: ${accessRefusals.slice(0, 5).join(' | ')}` : ''} (AC-01)`);
   check(consoleErrors.length === 0, `no console errors${consoleErrors.length ? `: ${consoleErrors.join(' | ')}` : ''}`);
 }
 
