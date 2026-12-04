@@ -9,7 +9,7 @@ import { paddedBounds, watchPlotClose } from './app/road-suggestion';
 import { createScheduler } from './app/scheduler';
 import type { Frame } from './app/scheduler';
 import { buildScene } from './app/scene';
-import { bindShareLink, decodeShareHash, LINK_FAILED_MESSAGE } from './app/share-link';
+import { bindShareLink, decodeShareHash, linkFailedMessage } from './app/share-link';
 import type { AddressBar } from './app/share-link';
 import { createStore } from './app/store';
 import type { AppAction } from './app/store';
@@ -34,6 +34,8 @@ declare global {
       dispatch: (action: AppAction) => void;
       /** The road edges now in the editor, so the browser check can tell a suggested edge from a chosen one. */
       roads: () => EditorState['roads'];
+      /** The plot's corners now in the editor, so the browser check can project them onto the map view. */
+      vertices: () => EditorState['vertices'];
       /** Makes the next rules-engine call throw once, so the browser check can see the error state (AC-88). */
       failNextEvaluate: () => void;
       /** What is wrong with an example's site against the map tiles now loaded, as sentences; [] when it is good. */
@@ -148,7 +150,8 @@ const scheduler = createScheduler({
 // Drawing waits for the style: a click before it loads would draw a corner the user cannot see against the map.
 bindPointer(basemap.map, renderer, store, () => basemap.isStyleReady());
 
-// Opens the link in the address. A good link loads its plot; a damaged one shows the fallback message and the start state.
+// Opens the link in the address. A good link loads its plot; a damaged one shows the fallback message, over the start state on
+// a fresh page and over the plot that stays on screen otherwise.
 // Writing the address again drops a damaged fragment, or puts back the link of the plot that is still on screen.
 function openLink(hash: string): void {
   const decoded = decodeShareHash(hash, evaluate);
@@ -158,7 +161,7 @@ function openLink(hash: string): void {
     store.dispatch({ type: 'loadPlot', vertices, roads, buildingType });
     return;
   }
-  store.dispatch({ type: 'showNotice', text: LINK_FAILED_MESSAGE });
+  store.dispatch({ type: 'showNotice', text: linkFailedMessage(store.getState().editor.vertices.length > 0) });
   shareLink.flush();
 }
 
@@ -176,6 +179,7 @@ if (testMode) {
     map: basemap.map,
     dispatch: store.dispatch,
     roads: () => store.getState().editor.roads,
+    vertices: () => store.getState().editor.vertices,
     failNextEvaluate: () => {
       failNext = true;
     },

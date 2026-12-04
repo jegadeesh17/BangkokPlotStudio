@@ -95,16 +95,19 @@ export function paddedBounds(plot: Ring): [LngLat, LngLat] {
 }
 
 /**
- * Suggests a road edge once, on the store change where the plot closes with no road chosen. It never runs again for
- * that plot, so a later drag cannot replace the user's edges (AC-65), and it never sets a width (AC-61, AC-64).
- * Returns the unsubscribe function.
+ * Suggests a road edge once, on the store change where the user closes a drawn plot with no road chosen. It never runs again
+ * for that plot, so a later drag cannot replace the user's edges (AC-65), and it never sets a width (AC-61, AC-64).
+ * A plot that is loaded whole (an example, or a shared link) arrives closed with its own roads, or with none by design, and
+ * is left as it came (AC-71, AC-77). Closing a drawn plot keeps the vertex list the user drew, while loading a plot replaces
+ * it, so an unchanged list tells the two apart. Returns the unsubscribe function.
  */
 export function watchPlotClose(store: Store, roadLines: RoadLineSource): () => void {
-  let wasClosed = store.getState().editor.closed;
+  let { closed: wasClosed, vertices: wasVertices } = store.getState().editor;
   return store.subscribe(() => {
     const { closed, vertices, roads } = store.getState().editor;
-    const justClosed = closed && !wasClosed;
+    const justClosed = closed && !wasClosed && vertices === wasVertices;
     wasClosed = closed;
+    wasVertices = vertices;
     if (!justClosed || roads.length > 0) return;
     let lines: readonly RoadLine[];
     try {

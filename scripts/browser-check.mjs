@@ -542,6 +542,22 @@ async function checkExampleSites(browser) {
     await page.waitForFunction(() => !/Draw your plot/.test(document.querySelector('#panel')?.innerText ?? ''), null, { timeout: 10_000 });
     check(/Road width/.test(await panelText(page)), `${label} loads as a closed plot with its road widths (AC-71)`);
     await cameraSettled(page);
+    // AC-71: the camera is framed on the loaded plot, so every corner projects inside the map view once it stops moving.
+    const corners = await eventually(
+      () =>
+        page.evaluate(() => {
+          const { map, vertices } = window.__plotStudio;
+          const { clientWidth: width, clientHeight: height } = map.getContainer();
+          const points = vertices().map((p) => map.project(p));
+          return { width, height, moving: map.isMoving(), points: points.map(({ x, y }) => ({ x: Math.round(x), y: Math.round(y) })) };
+        }),
+      (r) => !r.moving && r.points.length >= 3 && r.points.every((p) => p.x >= 0 && p.x <= r.width && p.y >= 0 && p.y <= r.height),
+      10_000,
+    );
+    check(
+      !corners.moving && corners.points.length >= 3 && corners.points.every((p) => p.x >= 0 && p.x <= corners.width && p.y >= 0 && p.y <= corners.height),
+      `the camera frames the ${label} example: its corners ${JSON.stringify(corners.points)} are all inside the ${corners.width} x ${corners.height} map view (AC-71)`,
+    );
     await settle(page);
     const loaded = await eventually(() => page.evaluate(() => window.__plotStudio.map.loaded()), Boolean, 30_000);
     const problems = await eventually(
@@ -1057,6 +1073,7 @@ async function checkShareLink(browser) {
   const VIEWPORT = { width: 1440, height: 900 };
   const flat = (text) => text.replace(/\s+/g, ' ').replace(/\u00a0/g, ' ').trim();
   const OPEN_FAILED = 'This link could not be opened. Draw a plot to start.';
+  const OPEN_FAILED_WITH_PLOT = 'This link could not be opened.';
   const results = async (p) => ({
     buildingType: await p.locator('#panel input[name="building-type"]:checked').getAttribute('value'),
     plotArea: flat(await p.locator('.step .facts dd').first().innerText()),
@@ -1136,6 +1153,16 @@ async function checkShareLink(browser) {
   }, hash);
   await fresh.waitForSelector('.design', { state: 'attached', timeout: 15_000 });
   check(JSON.stringify(await results(fresh)) === JSON.stringify(original), 'a link pasted into an open tab loads the plot the same way (AC-77)');
+  // AC-80: a damaged link pasted into a tab that already shows a plot keeps the plot, and the message leaves out "Draw a plot to start."
+  const errorsBeforePaste = consoleErrors.length;
+  await fresh.evaluate(() => {
+    window.location.hash = '#v=1&t=office&p=AAAA&r=0:12';
+  });
+  const keptMessage = await eventually(() => fresh.locator('#panel .callout.notice').allInnerTexts(), (texts) => texts.length > 0, 5_000);
+  check(keptMessage.length === 1 && flat(keptMessage[0]) === OPEN_FAILED_WITH_PLOT, `a damaged link pasted over a plot says "${OPEN_FAILED_WITH_PLOT}" and nothing about drawing (${JSON.stringify(keptMessage)}) (AC-80)`);
+  check(JSON.stringify(await results(fresh)) === JSON.stringify(original), 'the plot, road, width, type and results stay as they were after the damaged link (AC-80)');
+  check((await eventually(() => addressHash(fresh), (h) => h === hash, 5_000)) === hash, 'the address goes back to the link of the plot that is still shown (AC-80)');
+  check(consoleErrors.length === errorsBeforePaste, 'no console or page error from the damaged link (AC-80)');
   await page.context().close();
   await fresh.context().close();
 

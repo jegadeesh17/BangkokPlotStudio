@@ -16,7 +16,7 @@ import type { RoadLine, RoadLineSource } from './road-suggestion';
 import { buildScene } from './scene';
 import { createScheduler } from './scheduler';
 import type { Frame } from './scheduler';
-import { bindShareLink, decodeShareHash, LINK_FAILED_MESSAGE } from './share-link';
+import { bindShareLink, decodeShareHash, LINK_FAILED_MESSAGE, linkFailedMessage } from './share-link';
 import type { AddressBar } from './share-link';
 import { createStore } from './store';
 import type { AppAction, Store } from './store';
@@ -120,7 +120,7 @@ function openLink(app: App, hash: string): void {
     app.act({ type: 'loadPlot', vertices, roads, buildingType });
     return;
   }
-  app.act({ type: 'showNotice', text: LINK_FAILED_MESSAGE });
+  app.act({ type: 'showNotice', text: linkFailedMessage(app.store.getState().editor.vertices.length > 0) });
 }
 
 function drawPlot(app: App, ring: Ring): void {
@@ -482,7 +482,7 @@ describe('road-edge suggestion and shareable link', () => {
 
     const damaged = '#v=1&t=office&p=abc$def!&r=';
     openLink(app, damaged);
-    expect(app.store.getState().editor.notice).toBe(LINK_FAILED_MESSAGE);
+    expect(app.store.getState().editor.notice).toBe('This link could not be opened.');
 
     const good = mountApp();
     drawPlot(good, P1);
@@ -511,10 +511,8 @@ describe('road-edge suggestion and shareable link', () => {
     expect(result.regimes.A.design.totalFloorAreaM2).toBe(expectOk(source.latest.result!).regimes.A.design.totalFloorAreaM2);
   });
 
-  // AC-63, AC-77: a plot linked before any road edge was chosen should restore without one. Known defect: the restored plot
-  // takes a suggested road edge from the map, so the restored road edges do not match the link. Kept as an expected failure
-  // until the open-from-link path stops suggesting an edge.
-  it.fails('AC-63 AC-77 a link of a plot with no road edge restores with no road edge (known defect: the restored plot takes a suggested edge)', () => {
+  // AC-63, AC-77: a plot linked before any road edge was chosen restores without one, even where the map has a road beside it.
+  it('AC-63 AC-77 a link of a plot with no road edge restores with no road edge', () => {
     const source = mountApp({ roadLines: NO_ROAD_LINES });
     drawPlot(source, P1);
     expect(source.store.getState().editor.roads).toEqual([]);
@@ -524,6 +522,35 @@ describe('road-edge suggestion and shareable link', () => {
     const restored = mountApp({ roadLines: SOUTH_ROAD });
     openLink(restored, link);
     expect(restored.store.getState().editor.roads).toEqual([]);
+  });
+
+  // AC-65, AC-77: loading a link does not use up the suggestion for the next plot the user draws.
+  it('AC-60 AC-77 after a link opens, closing a drawn plot still suggests the road edge', () => {
+    const source = mountApp({ roadLines: NO_ROAD_LINES });
+    drawPlot(source, P1);
+    const app = mountApp({ roadLines: SOUTH_ROAD });
+    openLink(app, source.link());
+    app.act({ type: 'clearPlot' });
+    drawPlot(app, P1);
+    expect(app.store.getState().editor.roads.map((r) => [r.edgeIndex, r.suggested])).toEqual([[0, true]]);
+  });
+
+  // AC-80: with a plot still on screen, "Draw a plot to start." would be wrong, so the message stops after the first sentence.
+  it('AC-80 a damaged link opened over a plot keeps the plot and leaves out "Draw a plot to start."', () => {
+    const app = mountApp();
+    drawPlot(app, P1);
+    chooseRoad(app, 0, '12');
+    openLink(app, '#v=1&t=office&p=abc$def!&r=');
+    expect(app.store.getState().editor.closed).toBe(true);
+    expect(app.store.getState().editor.notice).toBe('This link could not be opened.');
+    expect(app.store.getState().editor.notice).not.toContain('Draw a plot');
+  });
+
+  it('AC-80 a damaged link opened on a fresh page keeps the full message and the empty start state', () => {
+    const app = mountApp();
+    openLink(app, '#v=1&t=office&p=abc$def!&r=');
+    expect(app.store.getState().editor.vertices).toEqual([]);
+    expect(app.store.getState().editor.notice).toBe(LINK_FAILED_MESSAGE);
   });
 });
 

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { evaluate, ZONE_OUTLINE } from '../rules';
 import type { LngLat } from '../rules';
 import { plotFromMetres, rectangle, TEST_ORIGIN } from '../rules/test-helpers';
-import { bindShareLink, decodeShareHash, encodeShareHash, LINK_FAILED_MESSAGE } from './share-link';
+import { bindShareLink, decodeShareHash, encodeShareHash, LINK_FAILED_MESSAGE, linkFailedMessage } from './share-link';
 import type { AddressBar, SharedState } from './share-link';
 import { createStore } from './store';
 import type { AppAction } from './store';
@@ -147,6 +147,11 @@ describe('damaged links', () => {
 
   it('AC-80 the fallback message says what happened and what to do', () => {
     expect(LINK_FAILED_MESSAGE).toBe('This link could not be opened. Draw a plot to start.');
+  });
+
+  it('AC-80 keeps the "Draw a plot to start." advice for a fresh page and drops it when a plot stays on screen', () => {
+    expect(linkFailedMessage(false)).toBe('This link could not be opened. Draw a plot to start.');
+    expect(linkFailedMessage(true)).toBe('This link could not be opened.');
   });
 });
 

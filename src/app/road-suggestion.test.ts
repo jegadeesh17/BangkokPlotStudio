@@ -204,6 +204,20 @@ describe('watching for the plot to close', () => {
     expect(store.getState().editor.roads.map((r) => r.edgeIndex)).toEqual([1]);
   });
 
+  // AC-63, AC-77: a plot loaded with no road edge (a shared link made before one was chosen) is left without one.
+  it('AC-63 AC-77 does not suggest an edge for a plot loaded with no roads, on an empty page or over a plot being drawn', () => {
+    for (const drawFirst of [false, true]) {
+      const store = createStore();
+      const source = vi.fn<RoadLineSource>(southRoad);
+      watchPlotClose(store, source);
+      if (drawFirst) draw(store, PLOT.slice(0, 3));
+      store.dispatch({ type: 'loadPlot', vertices: PLOT, roads: [] });
+      expect(store.getState().editor.closed).toBe(true);
+      expect(store.getState().editor.roads).toEqual([]);
+      expect(source).not.toHaveBeenCalled();
+    }
+  });
+
   it('looks again for the next plot after the editor is cleared', () => {
     const store = createStore();
     const source = vi.fn<RoadLineSource>(southRoad);

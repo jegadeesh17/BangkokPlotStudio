@@ -21,6 +21,13 @@ export interface AddressBar {
 }
 
 export const LINK_FAILED_MESSAGE = 'This link could not be opened. Draw a plot to start.';
+/** The same message when a plot stays on screen, where "Draw a plot to start." would be wrong. */
+export const LINK_FAILED_WITH_PLOT_MESSAGE = 'This link could not be opened.';
+
+/** The message for a link that could not be opened, given whether a plot (drawn or closed) is still on screen. */
+export function linkFailedMessage(plotOnScreen: boolean): string {
+  return plotOnScreen ? LINK_FAILED_WITH_PLOT_MESSAGE : LINK_FAILED_MESSAGE;
+}
 
 const VERSION = '1';
 const MIN_VERTICES = 3;
