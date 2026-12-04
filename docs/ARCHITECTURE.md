@@ -45,7 +45,7 @@ The type checker is the static check; there is no ESLint (see [Deliberately simp
 
 - **Preview command:** `npm run dev`, then open http://localhost:5173. For the production bundle: `npm run build && npm run preview`, then http://localhost:4173.
 - **Screenshot command:** `npm run build && npm run check:browser`; the check writes `plot-studio.png` (1440 × 900) to the system temp folder and prints its path. There is no separate Playwright CLI step, because no Playwright browser is downloaded.
-- **Browser check** (`scripts/browser-check.mjs`): starts its own `vite preview` on port 4180 (so it does not collide with a preview the developer already has open on 4173) and stops it when done, pass or fail. It launches the locally installed Chrome headless with `chromium.launch({ channel: 'chrome' })` from `playwright-core`, opens `/?test`, waits for `map.loaded()`, and fails on any console or page error, which also catches a crash in the interleaved deck.gl draw ([ADR-0020](DECISIONS.md#adr-0020-deckgl-interleaved-on-maplibre-6-through-a-compatibility-shim)). If the live tiles are slow and the map has not loaded in time, it reloads the page once before failing. It sets plot P1 and a 12 m road through the test hook and asserts the panel (16,000 m² floor-area limit, both designs and checklists, the design toggle, an invalid width keeping results, a moved vertex updating the panel), saves a screenshot, then clears the plot and repeats the path with real mouse clicks: four corners, a click on the first corner to close, a click on the road edge, and the width typed on the keyboard. It ends with a 390 px phone-width layout check and a second screenshot.
+- **Browser check** (`scripts/browser-check.mjs`): starts its own `vite preview` on port 4180 (so it does not collide with a preview the developer already has open on 4173) and stops it when done, pass or fail. It launches the locally installed Chrome headless with `chromium.launch({ channel: 'chrome' })` from `playwright-core`, opens `/?test`, waits for `map.loaded()`, and fails on any console or page error, which also catches a crash in the interleaved deck.gl draw ([ADR-0020](DECISIONS.md#adr-0020-deckgl-interleaved-on-maplibre-6-through-a-compatibility-shim)). If the live tiles are slow and the map has not loaded in time, it reloads the page once before failing. It sets plot P1 and a 12 m road through the test hook and asserts the panel (16,000 m² floor-area limit, both designs and checklists, the design toggle, an invalid width keeping results, a moved vertex updating the panel), saves a screenshot, then clears the plot and repeats the path with real mouse clicks: four corners, a click on the first corner to close, a click on the road edge, and the width typed on the keyboard. It also checks the building mask (the 2 OpenStreetMap buildings touching P1 render none while the plot is drawn and after a vertex move, and return after Clear) and, from pixels, the drawing preview line and closing hint. It ends with a 390 px phone-width layout check and a second screenshot: 30 checks in all.
 - **Test hook:** only when the URL contains `?test`, `main.ts` exposes `window.__plotStudio = { map, dispatch }`. The check uses `map` to wait for loading and to turn plot coordinates into screen pixels for its clicks, and `dispatch` for the fast setup path and the vertex move. Nothing else reads it.
 
 ## Components
@@ -68,7 +68,7 @@ flowchart LR
 
 - **rules** (deep module): `evaluate(input)` and `parseRoadWidth(text)`. Hides the projection, the geometry kernel, the regulation table, envelope stepping, design generation, checklist measurement and rounding.
 - **render**: `SceneRenderer` turns a `Scene` into pixels and answers "what is under this pixel". Hides deck.gl, layer order, colours, opacity, wireframes, picking radius.
-- **basemap**: creates the MapLibre map, keeps the worker-URL fix, restyles the style's `building-3d` layer from `render_height`, and fades it when a plot exists. Hides style and layer ids.
+- **basemap**: creates the MapLibre map, keeps the worker-URL fix, restyles the style's `building-3d` layer from `render_height`, fades it when a plot exists, and hides the buildings that touch the plot (`setPlotMask(ring)`, see [Rendering](#rendering)). Hides style and layer ids.
 - **editor**: a pure reducer (`editorReducer(state, event)`) plus a thin binding to map pointer events. Hides click-vs-drag, closing the ring, drag-pan toggling, the 50-vertex cap.
 - **app**: the store (state and `dispatch`), the frame scheduler, `toEvaluateInput(state)` (`src/app/input.ts`: the engine input derived from state, or `null` while the plot is open) and `buildScene(state, result)`. Composition happens in `main.ts`.
 - **ui**: the panel (rules table, checklists, floor tables, messages, road-width inputs, design toggle, legend) and number formatting.
@@ -89,6 +89,8 @@ export interface Scene {
   zone: Ring;                                    // ย.10-7 outline
   plot: { ring: Ring; closed: boolean; valid: boolean } | null;
   handles: LngLat[];                             // draggable vertices
+  preview?: { path: [LngLat, LngLat]; closeHint: LngLat | null };  // only while drawing: last corner to cursor (snapped to the first
+                                                 // corner when a click would close); closeHint marks that corner, else null
   edges: { index: number; path: [LngLat, LngLat]; role: 'plain' | 'road' | 'hover' }[];
   setbackOutline: MultiPolygon | null;           // ground outline of the shown regime's envelope
   envelope: EnvelopeBlock[];                     // shown regime only, translucent
@@ -199,13 +201,15 @@ Both designs stack 3 m floors (S7) on one plate: the regime's ground step, shrun
 | Plot edges | `PathLayer`, pickable, 8 px minimum width | `depthCompare: 'always'` | white; road edges thick orange; hover yellow |
 | Vertex handles | `ScatterplotLayer`, pickable | `depthCompare: 'always'` | white dots, 6 px minimum radius |
 
-The translucent envelope writes no depth and is drawn after the solid designs, so the design inside it stays visible through it. Plot edges and handles ignore depth so they stay visible and clickable when a building or the envelope is in front of them.
+The translucent envelope writes no depth and is drawn after the solid designs, so the design inside it stays visible through it. Plot edges and handles ignore depth so they stay visible and clickable when a building or the envelope is in front of them. While drawing, `Scene.preview` adds a dashed line from the last corner to the cursor and a marker on the first corner when a click would close the plot; the dashes are built as short path segments in the renderer, so `@deck.gl/extensions` is not needed.
+
+**Building mask:** `Basemap.setPlotMask(ring)` hides the OpenStreetMap buildings that touch the plot by adding `['!', ['<=', ['distance', plotPolygon], 0]]` to the style's `building-3d` layer filter, combined with the style's own filter (a `within` filter would be simpler, but MapLibre 6.20 does not evaluate `within` for polygon features). Whole buildings touching the plot are hidden, not cut. The filter runs in the tile worker and is reset only when the ring's identity changes, so a redraw with the same ring costs nothing. `setPlotMask(null)` (on Clear) brings the buildings back.
 
 Each block and floor is a ring at `z = baseM` with an elevation of the block height; the first rendering step verifies that deck.gl 9.4 extrudes from the ring's z and falls back to separate base offsets if not. Basemap fades buildings to light grey at about 35% opacity once a plot is closed, so ours read first. The design toggle shows one regime's envelope and design at a time; both checklists stay in the panel.
 
 ## Editor behaviour
 
-- **Draw:** each map click adds a vertex; clicking the first vertex, double-clicking or pressing Enter closes the ring (double-click zoom is off while drawing); Escape cancels. At most 50 vertices.
+- **Draw:** pointer moves while drawing dispatch `pointerMove`, which stores the editor's `cursor` (cleared when the pointer leaves the map) for the preview line; each map click adds a vertex; clicking the first vertex, double-clicking or pressing Enter closes the ring (double-click zoom is off while drawing); Escape cancels. At most 50 vertices.
 - **Edit:** dragging a handle moves that vertex (map panning is disabled during the drag); clicking an edge toggles it as a road (at most two; a third click asks to remove one first); "Clear plot" starts over. Vertices cannot be added or removed after closing, so road edge indexes stay valid.
 
 ## Errors and edge cases
@@ -258,7 +262,7 @@ src/
               envelope.ts  designs.ts  checklist.ts  road-width.ts
               fixture.ts  test-helpers.ts   (test-only: imported by tests, never by app code)
               geo/  local-plane.ts  kernel.ts  polygon-ops.ts  clipper2-ops.ts
-              data/ zone-y10-7.geo.json   (hand-traced, properties mark it approximate)
+              data/ zone-y10-7.geo.json   (traced from the official map, ADR-0002; `source` property records the method)
   ui/         panel.ts  dom.ts  format.ts
   style.css
 ```
@@ -303,8 +307,8 @@ There was no separate design round: steps 1 to 3 together were the prototype the
 
 Next, before further features:
 
-1. Hide or cut the existing OpenStreetMap buildings that stand inside the drawn plot, so they do not show through the envelope and designs.
-2. While drawing, show a rubber-band line from the last corner to the cursor.
+1. Hide or cut the existing OpenStreetMap buildings that stand inside the drawn plot, so they do not show through the envelope and designs. Done: whole buildings are hidden (see [Rendering](#rendering)).
+2. While drawing, show a rubber-band line from the last corner to the cursor. Done: `Scene.preview`.
 3. Fix the buildable-area checklist wording, which currently reads "Required at least 1 m²"; it should say that a buildable area must exist.
 4. Apply the 400 m² minimum floor plate of [ADR-0021](DECISIONS.md#adr-0021-minimum-floor-plate-of-400-m-for-the-tower) in `src/rules/designs.ts`; the accepted slice predates it.
 

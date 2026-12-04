@@ -128,7 +128,7 @@ Worked examples use plot P1: a 40 m × 50 m rectangle (A = 2,000 m²) inside ย
 
 These are deliberate calls, visible in the tool where relevant. Reasons are in [DECISIONS.md](DECISIONS.md).
 
-- S1. The ย.10-7 outline is hand-traced from the official 1:75,000 land-use map and is approximate. The outside-zone warning (AC-07) is only as accurate as that tracing.
+- S1. The ย.10-7 outline is traced from the official 1:75,000 land-use map (method in ADR-0002) and is approximate, to roughly 20-40 m. The outside-zone warning (AC-07) is only as accurate as that tracing.
 - S2. Plot walls are assumed to have openings, so the stricter 3 m low-rise setback applies to Design A.
 - S3. Open space counts at ground level only; podium roofs and decks above 1.20 m do not count.
 - S4. The plot's road edge is assumed to coincide with the road boundary; the road is assumed to have a constant width along that edge.

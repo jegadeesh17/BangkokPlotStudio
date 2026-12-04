@@ -5,7 +5,7 @@ Why the tool is scoped and built the way it is, including the calls we made wher
 | ID | Title | Status | Date |
 |---|---|---|---|
 | [ADR-0001](#adr-0001-model-the-2013-comprehensive-plan-not-the-2026-draft) | Model the 2013 Comprehensive Plan, not the 2026 draft | Accepted | 2026-12-04 |
-| [ADR-0002](#adr-0002-one-zone-sukhumvit-soi-16-24-with-a-hand-traced-boundary) | One zone, Sukhumvit Soi 16-24, with a hand-traced boundary | Accepted | 2026-12-04 |
+| [ADR-0002](#adr-0002-one-zone-sukhumvit-soi-16-24-with-a-boundary-traced-from-the-official-map) | One zone, Sukhumvit Soi 16-24, with a boundary traced from the official map | Accepted | 2026-12-04 |
 | [ADR-0003](#adr-0003-exclude-the-far-bonus) | Exclude the FAR bonus | Accepted | 2026-12-04 |
 | [ADR-0004](#adr-0004-condominium-is-the-only-building-type) | Condominium is the only building type | Accepted | 2026-12-04 |
 | [ADR-0005](#adr-0005-road-input-by-clicking-a-plot-edge-and-typing-its-width) | Road input by clicking a plot edge and typing its width | Accepted | 2026-12-04 |
@@ -44,7 +44,7 @@ The tool models the 2013 plan only.
 ### Consequences
 Results are correct for permits applied for today. The draft may rezone parts of Sukhumvit; the tool says which plan it models.
 
-## ADR-0002: One zone, Sukhumvit Soi 16-24, with a hand-traced boundary
+## ADR-0002: One zone, Sukhumvit Soi 16-24, with a boundary traced from the official map
 
 Date: 2026-12-04
 Status: Accepted
@@ -53,14 +53,23 @@ Status: Accepted
 One zone done properly beats many done roughly. We found no open, machine-readable zoning boundary data for the 2013 plan.
 
 ### Decision
-Zone ย.10 (high-density residential), site area ย.10-7 (Sukhumvit Soi 16 to 24, Khlong Toei). Its outline is hand-traced from the official 1:75,000 land-use map into `src/rules/data/zone-y10-7.geo.json`, checked by eye, and labelled "approximate" on the map.
+Zone ย.10 (high-density residential), site area ย.10-7 (Sukhumvit Soi 16 to 24, Khlong Toei). Its outline, in `src/rules/data/zone-y10-7.geo.json`, is traced from the official 1:75,000 land-use plan annexed to the 2013 Ministerial Regulation (`mr56-bma-landuse.pdf`, a single scan at about 13 m per pixel), and labelled "approximate" on the map. The method:
+
+1. Georeference the scan from the map's printed UTM zone 47N grid ticks.
+2. Colour-segment the brown high-density residential area that carries the ย.10-7 label, then outline it and simplify the outline to 48 vertices.
+3. Correct for the older datum of the map grid: slide OpenStreetMap main roads (Ratchadaphisek, Rama IV, Asok Montri, Witthayu, Soi Sukhumvit 22) over the roads drawn on the map. The fitted shift is +75 m east and +130 m north; after it, 62% of road points land on map roads, against 6% before.
+
+The result is about 0.88 km², at roughly lon 100.5619 to 100.5703 and lat 13.7208 to 13.7344, accurate to roughly 20 to 40 m. It is bounded by the commercial strip along Ratchadaphisek (west), Sukhumvit (north), Soi Sukhumvit 22 (east) and the commercial strip along Rama IV (south). The small park inside it (ส.-51) is a separate zone and is excluded. The file's `source` property records this method. The project owner checked the result and confirmed it.
 
 ### Alternatives considered
 - Rejected: a whole-city zone lookup, because no open data exists and tracing every zone is out of reach.
 - Rejected: no zone outline, because the developer then has no way to see whether the rules apply to their plot.
+- Rejected: a rough box around the soi, because it is not credible against the official map.
+- Rejected: Bangkok Metropolitan Administration GIS data, because it was not reachable or openly downloadable.
+- Rejected: clicking the outline by hand over the scan, because it is slower and cannot be repeated the same way.
 
 ### Consequences
-The outside-zone warning (AC-07) is only as accurate as the tracing. Plots near the traced edge may be misclassified; results are still computed and labelled.
+The outside-zone warning (AC-07) is only as accurate as the tracing, about 20 to 40 m. Plots within that distance of the edge may be misclassified; results are still computed and labelled. The map's default camera centre (lon 100.5635, lat 13.7295) lies inside the outline.
 
 ## ADR-0003: Exclude the FAR bonus
 
