@@ -1,3 +1,83 @@
+/*
+ * Theme and layout. Direction: a quiet drawing-office tool for a property developer checking a plot.
+ * Warm paper neutrals under engineering-drawing colours: orange for the road, blue for the envelope,
+ * teal for a design that passes, red for one that fails. Operate surface: scannable, dense, tabular figures.
+ * Every colour, size and space used elsewhere comes from the tokens below. The 3D scene colours in
+ * src/render/colours.ts match the swatch tokens here.
+ */
+:root {
+  /* Neutrals, tinted warm toward the map's paper colour */
+  --paper: #faf8f4;
+  --surface: #ffffff;
+  --surface-sunk: #f2efe9;
+  --line: #ddd8cf;
+  --line-strong: #bdb6aa;
+  --ink: #23262a;
+  --ink-soft: #54595f;
+
+  /* Accent: used for focus and the one primary action per view */
+  --accent: #1f3a5f;
+  --accent-ink: #ffffff;
+  --focus: #1d5fd0;
+
+  /* Semantic */
+  --pass: #0b6b61;
+  --pass-bg: #def3ef;
+  --fail: #b42318;
+  --fail-bg: #fde7e4;
+  --warn: #8a4b00;
+  --warn-bg: #fdf0d9;
+  --info-bg: #e4edf8;
+
+  /* Map swatches (match src/render/colours.ts) */
+  --sw-edge: #ffffff;
+  --sw-edge-casing: #1e293b;
+  --sw-road: #ff7a00;
+  --sw-setback: #ea6c00;
+  --sw-envelope: #4299e1;
+  --sw-envelope-line: #1d64b4;
+  --sw-pass: #0f9488;
+  --sw-fail: #dc2626;
+  --sw-zone: #7c3aed;
+
+  /* Type: system stack with Thai fallbacks, a 1.2 scale, tabular numerals for figures */
+  --font: system-ui, 'Segoe UI', 'Leelawadee UI', Tahoma, sans-serif;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.2rem;
+  --text-xl: 1.44rem;
+  --weight-regular: 400;
+  --weight-medium: 600;
+  --leading-body: 1.5;
+  --leading-tight: 1.2;
+
+  /* Space on a 4px base */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+
+  --radius: 6px;
+  --shadow: 0 1px 3px rgb(35 38 42 / 0.18);
+
+  --duration: 160ms;
+  --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
+
+  --panel-width: 27rem;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
 html,
 body {
   margin: 0;
@@ -5,35 +85,577 @@ body {
 }
 
 body {
-  font-family: system-ui, "Segoe UI", "Leelawadee UI", Tahoma, sans-serif;
+  font-family: var(--font);
+  font-size: var(--text-md);
+  line-height: var(--leading-body);
+  color: var(--ink);
+  background: var(--paper);
+}
+
+/* Layout: map and panel side by side; stacked on a phone */
+.app {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--panel-width);
+  height: 100dvh;
+}
+
+.map-area {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
 }
 
 #map {
-  position: fixed;
+  position: absolute;
   inset: 0;
 }
 
-.title-card {
-  position: absolute;
-  top: 12px;
-  left: 12px;
-  z-index: 1;
-  max-width: 320px;
-  padding: 10px 14px;
-  background: rgba(255, 255, 255, 0.92);
-  border-radius: 6px;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
-  color: #1f1f1f;
+.panel {
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-4) var(--space-4) var(--space-6);
+  background: var(--paper);
+  border-left: 1px solid var(--line-strong);
 }
 
-.title-card h1 {
-  margin: 0 0 4px;
-  font-size: 15px;
-  font-weight: 600;
+@media (max-width: 52rem) {
+  .app {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 52dvh);
+  }
+  .panel {
+    border-left: 0;
+    border-top: 1px solid var(--line-strong);
+  }
 }
 
-.title-card p {
+/* Panel typography and structure */
+h1,
+h2,
+h3 {
   margin: 0;
-  font-size: 13px;
-  color: #555;
+  line-height: var(--leading-tight);
+  letter-spacing: -0.01em;
+}
+
+h1 {
+  font-size: var(--text-xl);
+}
+
+h2 {
+  font-size: var(--text-lg);
+}
+
+h3 {
+  font-size: var(--text-md);
+}
+
+p {
+  margin: 0;
+}
+
+.sub,
+.muted,
+.label {
+  color: var(--ink-soft);
+}
+
+.sub {
+  font-size: var(--text-sm);
+}
+
+.muted {
+  font-size: var(--text-sm);
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+.right {
+  text-align: right;
+}
+
+.panel-head {
+  display: grid;
+  gap: var(--space-1);
+  padding-bottom: var(--space-3);
+}
+
+.building-type {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  font-size: var(--text-sm);
+}
+
+.block {
+  display: grid;
+  gap: var(--space-3);
+  padding-top: var(--space-5);
+}
+
+.step h2 + p {
+  max-width: 60ch;
+}
+
+.messages {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.messages:not(:empty) {
+  padding-top: var(--space-3);
+}
+
+.callout {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+  border: 1px solid var(--line-strong);
+  font-size: var(--text-sm);
+}
+
+.callout.warning {
+  background: var(--warn-bg);
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.callout.notice {
+  background: var(--info-bg);
+  border-color: var(--focus);
+}
+
+.prompt {
+  padding: var(--space-3);
+  border-radius: var(--radius);
+  background: var(--info-bg);
+  border: 1px solid var(--focus);
+  font-weight: var(--weight-medium);
+}
+
+.issues {
+  margin: 0;
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5);
+  border-radius: var(--radius);
+  background: var(--fail-bg);
+  color: var(--fail);
+  font-weight: var(--weight-medium);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr));
+  gap: var(--space-3) var(--space-4);
+  margin: 0;
+}
+
+.facts dt {
+  font-size: var(--text-sm);
+  color: var(--ink-soft);
+}
+
+.facts dd {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-medium);
+}
+
+/* Buttons */
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.btn,
+.seg {
+  min-height: 2.75rem;
+  padding: var(--space-2) var(--space-4);
+  font: inherit;
+  font-weight: var(--weight-medium);
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  cursor: pointer;
+  justify-self: start;
+  transition: background-color var(--duration) var(--ease-out), border-color var(--duration) var(--ease-out);
+}
+
+.btn:hover,
+.seg:hover {
+  background: var(--surface-sunk);
+  border-color: var(--ink-soft);
+}
+
+.btn:active,
+.seg:active {
+  background: var(--line);
+}
+
+.btn.primary {
+  color: var(--accent-ink);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.btn.primary:hover {
+  background: var(--ink);
+  border-color: var(--ink);
+}
+
+.btn.quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink-soft);
+  text-decoration: underline;
+}
+
+.btn:disabled {
+  color: var(--ink-soft);
+  background: var(--surface-sunk);
+  border-color: var(--line);
+  cursor: not-allowed;
+}
+
+.btn:focus-visible,
+.seg:focus-visible,
+input:focus-visible,
+summary:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* Road width rows */
+.road-list {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.road-row {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.road-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+}
+
+.road-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: var(--weight-medium);
+}
+
+/* Small orange dot ties the row to the orange road edge on the map. */
+.road-title::before {
+  content: '';
+  width: 0.625rem;
+  height: 0.625rem;
+  border-radius: 50%;
+  background: var(--sw-road);
+}
+
+.road-hint {
+  font-size: var(--text-sm);
+  color: var(--ink-soft);
+}
+
+.road-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.road-field label {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+.input-unit {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.input-unit input {
+  width: 6rem;
+  min-height: 2.75rem;
+  padding: var(--space-2) var(--space-3);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+}
+
+.input-unit input[aria-invalid='true'] {
+  border-color: var(--fail);
+  background: var(--fail-bg);
+}
+
+.field-error {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--fail);
+}
+
+/* Rules list */
+.rule-list,
+.checklist {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rule {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--line);
+}
+
+.rule-head,
+.check-head,
+.design-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-3);
+}
+
+.rule-name {
+  font-weight: var(--weight-medium);
+}
+
+.rule-limit,
+.rule-source,
+.check-values,
+.check-reason,
+.note {
+  font-size: var(--text-sm);
+  color: var(--ink-soft);
+}
+
+.rule-source {
+  font-style: italic;
+}
+
+/* Designs */
+.segmented {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2);
+}
+
+.seg {
+  justify-self: stretch;
+}
+
+.seg[aria-pressed='true'] {
+  color: var(--accent-ink);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.design {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.design.is-shown {
+  border-color: var(--accent);
+  box-shadow: var(--shadow);
+}
+
+.badge {
+  flex: none;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+.badge.pass {
+  color: var(--pass);
+  background: var(--pass-bg);
+}
+
+.badge.fail {
+  color: var(--fail);
+  background: var(--fail-bg);
+}
+
+.check {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--line);
+}
+
+.check-label {
+  font-weight: var(--weight-medium);
+}
+
+.check-reason {
+  color: var(--fail);
+}
+
+.floors summary {
+  min-height: 2.75rem;
+  display: flex;
+  align-items: center;
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.floors table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.floors th,
+.floors td {
+  padding: var(--space-1) var(--space-2);
+  border-top: 1px solid var(--line);
+  text-align: left;
+  font-weight: var(--weight-regular);
+}
+
+.floors thead th,
+.floors tfoot th,
+.floors tfoot td {
+  font-weight: var(--weight-medium);
+}
+
+.floors th.right,
+.floors td.right {
+  text-align: right;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Legend over the map */
+.legend {
+  position: absolute;
+  left: var(--space-3);
+  bottom: var(--space-5);
+  z-index: 1;
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  font-size: var(--text-sm);
+}
+
+.legend h2 {
+  margin-bottom: var(--space-1);
+  font-size: var(--text-sm);
+  color: var(--ink-soft);
+}
+
+.legend ul {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.legend li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.swatch {
+  flex: none;
+  width: 1.5rem;
+  height: 0.75rem;
+  border-radius: 2px;
+}
+
+.swatch.edge {
+  background: var(--sw-edge);
+  border: 2px solid var(--sw-edge-casing);
+}
+
+.swatch.road {
+  background: var(--sw-road);
+}
+
+.swatch.setback {
+  height: 3px;
+  background: var(--sw-setback);
+  border-radius: 0;
+}
+
+.swatch.envelope {
+  background: color-mix(in srgb, var(--sw-envelope) 25%, transparent);
+  border: 1px solid var(--sw-envelope-line);
+}
+
+.swatch.pass {
+  background: var(--sw-pass);
+}
+
+.swatch.fail {
+  background: var(--sw-fail);
+}
+
+.swatch.zone {
+  height: 2px;
+  background: var(--sw-zone);
+  border-radius: 0;
+}
+
+@media (max-width: 52rem) {
+  .legend {
+    left: var(--space-2);
+    right: var(--space-2);
+    bottom: var(--space-5);
+    padding: var(--space-1) var(--space-2);
+  }
+  .legend h2 {
+    display: none;
+  }
+  .legend ul {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 var(--space-3);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn,
+  .seg {
+    transition: none;
+  }
 }

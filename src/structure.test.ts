@@ -1,0 +1,90 @@
+// Import rules for the module boundaries (see docs/ARCHITECTURE.md, "Test commands").
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+const SRC = join(__dirname);
+
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const full = join(dir, name);
+    if (statSync(full).isDirectory()) return sourceFiles(full);
+    return /\.(ts|tsx)$/.test(name) ? [full] : [];
+  });
+}
+
+interface Source {
+  path: string; // relative to src, forward slashes
+  text: string;
+  imports: string[];
+}
+
+const IMPORT = /(?:import|export)\s[^'"]*?from\s*['"]([^'"]+)['"]|import\s*['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]\s*\)/g;
+
+const sources: Source[] = sourceFiles(SRC).map((file) => {
+  const text = readFileSync(file, 'utf8');
+  const imports = [...text.matchAll(IMPORT)].map((m) => m[1] ?? m[2] ?? m[3]);
+  return { path: relative(SRC, file).split(sep).join('/'), text, imports };
+});
+
+const isTest = (s: Source): boolean => /\.test\.ts$/.test(s.path) || s.path.endsWith('test-helpers.ts');
+const inRules = (s: Source): boolean => s.path.startsWith('rules/');
+
+/** Resolve a relative import to a path under src, without extension; null for packages. */
+function resolveRelative(from: Source, spec: string): string | null {
+  if (!spec.startsWith('.')) return null;
+  const parts = from.path.split('/').slice(0, -1);
+  for (const seg of spec.split('/')) {
+    if (seg === '..') parts.pop();
+    else if (seg !== '.') parts.push(seg);
+  }
+  return parts.join('/');
+}
+
+describe('module boundaries', () => {
+  it('found the source files it is meant to check', () => {
+    expect(sources.some(inRules)).toBe(true);
+    expect(sources.some((s) => s.path.startsWith('render/'))).toBe(true);
+  });
+
+  it('files under src/rules import nothing from maplibre-gl, deck.gl, render, editor, ui or app', () => {
+    const offenders = sources
+      .filter(inRules)
+      .flatMap((s) => s.imports.map((spec) => ({ s, spec })))
+      .filter(({ s, spec }) => {
+        if (spec === 'maplibre-gl' || spec.startsWith('maplibre-gl/') || spec.startsWith('@deck.gl/')) return true;
+        const target = resolveRelative(s, spec);
+        return target !== null && /^(render|editor|ui|app|basemap)(\/|$)/.test(target);
+      })
+      .map(({ s, spec }) => `${s.path} imports ${spec}`);
+    expect(offenders).toEqual([]);
+  });
+
+  it('files under src/rules do not touch window or document', () => {
+    const offenders = sources
+      .filter(inRules)
+      .filter((s) => !isTest(s))
+      .filter((s) => /(?<![.\w'"])(?:window|document)\s*[.[]|typeof\s+(?:window|document)\b/.test(s.text.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '')))
+      .map((s) => s.path);
+    expect(offenders).toEqual([]);
+  });
+
+  it('code outside src/rules reaches the engine only through src/rules/index.ts', () => {
+    const offenders = sources
+      .filter((s) => !inRules(s))
+      // Tests may use the canned fixture and test helpers that stand in for the engine.
+      .filter((s) => !isTest(s))
+      .flatMap((s) => s.imports.map((spec) => ({ s, spec, target: resolveRelative(s, spec) })))
+      .filter(({ target }) => target !== null && target.startsWith('rules/') && target !== 'rules/index')
+      .map(({ s, spec }) => `${s.path} imports ${spec}`);
+    expect(offenders).toEqual([]);
+  });
+
+  it('only the renderer implementation imports deck.gl', () => {
+    const offenders = sources
+      .filter((s) => s.imports.some((spec) => spec.startsWith('@deck.gl/')))
+      .map((s) => s.path)
+      .filter((path) => path !== 'render/deck-renderer.ts');
+    expect(offenders).toEqual([]);
+  });
+});

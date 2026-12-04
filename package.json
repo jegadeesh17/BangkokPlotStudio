@@ -8,7 +8,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:fast": "tsc --noEmit && vitest run --exclude \"**/*.slow.test.ts\""
+    "test:fast": "tsc --noEmit && vitest run --exclude \"**/*.slow.test.ts\"",
+    "check:browser": "node scripts/browser-check.mjs"
   },
   "engines": {
     "node": ">=22.12.0"

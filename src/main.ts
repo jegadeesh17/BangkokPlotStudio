@@ -1,49 +1,52 @@
-import { Map as MaplibreMap, NavigationControl, setWorkerUrl } from 'maplibre-gl';
+import { setWorkerUrl } from 'maplibre-gl';
+import type { Map as MaplibreMap } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import './style.css';
-import { ATTRIBUTION, MAP_SETTINGS } from './config';
+import { createScheduler } from './app/scheduler';
+import { buildScene } from './app/scene';
+import { createStore } from './app/store';
+import type { AppAction } from './app/store';
+import { createBasemap } from './basemap/basemap';
+import { bindPointer } from './editor/bind-pointer';
+import { DeckSceneRenderer } from './render/deck-renderer';
+import { createPanel } from './ui/panel';
 
 // Bundled MapLibre cannot locate its worker by itself, so point it at the worker file Vite emits.
 setWorkerUrl(maplibreWorkerUrl);
 
-// 3D building layer that ships in the OpenFreeMap "liberty" style.
-const BUILDING_LAYER_ID = 'building-3d';
-
-const map = new MaplibreMap({
-  container: 'map',
-  style: MAP_SETTINGS.style,
-  center: MAP_SETTINGS.center,
-  zoom: MAP_SETTINGS.zoom,
-  pitch: MAP_SETTINGS.pitch,
-  bearing: MAP_SETTINGS.bearing,
-  attributionControl: { customAttribution: ATTRIBUTION },
-});
-
-map.addControl(new NavigationControl(), 'top-right');
-
-map.on('load', () => {
-  if (map.getLayer(BUILDING_LAYER_ID)) {
-    // Restyle the style's own extrusion layer rather than stacking a second one over the same buildings.
-    map.setPaintProperty(BUILDING_LAYER_ID, 'fill-extrusion-height', ['coalesce', ['get', 'render_height'], 10]);
-    map.setPaintProperty(BUILDING_LAYER_ID, 'fill-extrusion-base', ['coalesce', ['get', 'render_min_height'], 0]);
-    map.setPaintProperty(BUILDING_LAYER_ID, 'fill-extrusion-color', '#b8b8b8');
-    map.setPaintProperty(BUILDING_LAYER_ID, 'fill-extrusion-opacity', 0.85);
-    return;
+declare global {
+  interface Window {
+    /** Only present when the URL contains ?test; the browser check drives the app through it. */
+    __plotStudio?: { map: MaplibreMap; dispatch: (action: AppAction) => void };
   }
+}
 
-  // Fallback if the style no longer ships a 3D building layer.
-  map.addLayer({
-    id: 'buildings-3d',
-    type: 'fill-extrusion',
-    source: 'openmaptiles',
-    'source-layer': 'building',
-    minzoom: 14,
-    paint: {
-      'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 10],
-      'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
-      'fill-extrusion-color': '#b8b8b8',
-      'fill-extrusion-opacity': 0.85,
-    },
-  });
+const panelRoot = document.getElementById('panel');
+if (!panelRoot) throw new Error('index.html is missing the #panel element');
+
+const basemap = createBasemap('map');
+const renderer = new DeckSceneRenderer(basemap.map);
+const store = createStore();
+const panel = createPanel(panelRoot, store.dispatch);
+
+let buildingsFaded = false;
+const scheduler = createScheduler({
+  store,
+  onFrame: (frame) => {
+    renderer.render(buildScene(frame.state, frame.result));
+    panel.render(frame);
+    const closed = frame.state.editor.closed;
+    if (closed !== buildingsFaded) {
+      buildingsFaded = closed;
+      basemap.setBuildingsFaded(closed);
+    }
+  },
 });
+
+bindPointer(basemap.map, renderer, store);
+scheduler.flush();
+
+if (new URLSearchParams(window.location.search).has('test')) {
+  window.__plotStudio = { map: basemap.map, dispatch: store.dispatch };
+}

@@ -1,0 +1,106 @@
+// Pure state machine for drawing and editing the plot. It knows nothing about the map or the DOM.
+import { parseRoadWidth } from '../rules';
+import type { LngLat } from '../rules';
+
+export const MAX_VERTICES = 50;
+export const MAX_ROADS = 2;
+const MIN_VERTICES = 3;
+
+export interface RoadState {
+  /** Edge i runs vertex i to vertex (i + 1) % n. */
+  edgeIndex: number;
+  /** Last valid width in metres, or null while none has been entered. */
+  widthM: number | null;
+  /** What the user typed, kept so the box shows their input after an error. */
+  text: string;
+  error: string | null;
+}
+
+export interface EditorState {
+  vertices: readonly LngLat[];
+  closed: boolean;
+  /** In the order they were chosen; the first is listed first in the panel. */
+  roads: readonly RoadState[];
+  /** A short message for something the editor refused to do (for example a third road edge). */
+  notice: string | null;
+}
+
+export type EditorEvent =
+  | { type: 'addVertex'; point: LngLat }
+  | { type: 'closePlot' }
+  | { type: 'cancelDrawing' }
+  | { type: 'moveVertex'; index: number; point: LngLat }
+  | { type: 'toggleRoadEdge'; index: number }
+  | { type: 'setRoadWidthText'; edgeIndex: number; text: string }
+  | { type: 'clearPlot' };
+
+export const INITIAL_EDITOR_STATE: EditorState = { vertices: [], closed: false, roads: [], notice: null };
+
+function sameLngLat(a: LngLat, b: LngLat): boolean {
+  return a[0] === b[0] && a[1] === b[1];
+}
+
+function validPoint(p: LngLat): boolean {
+  return Number.isFinite(p[0]) && Number.isFinite(p[1]) && Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90;
+}
+
+export function editorReducer(state: EditorState, event: EditorEvent): EditorState {
+  switch (event.type) {
+    case 'addVertex': {
+      if (state.closed || !validPoint(event.point)) return state;
+      if (state.vertices.length >= MAX_VERTICES) {
+        return { ...state, notice: `A plot can have at most ${MAX_VERTICES} points. Close the plot to continue.` };
+      }
+      const last = state.vertices[state.vertices.length - 1];
+      if (last && sameLngLat(last, event.point)) return state;
+      return { ...state, vertices: [...state.vertices, event.point], notice: null };
+    }
+
+    case 'closePlot': {
+      if (state.closed) return state;
+      if (state.vertices.length < MIN_VERTICES) {
+        return { ...state, notice: `A plot needs at least ${MIN_VERTICES} points before it can be closed.` };
+      }
+      return { ...state, closed: true, notice: null };
+    }
+
+    case 'cancelDrawing':
+      return state.closed || state.vertices.length === 0 ? state : INITIAL_EDITOR_STATE;
+
+    case 'moveVertex': {
+      if (!state.closed || !validPoint(event.point)) return state;
+      if (event.index < 0 || event.index >= state.vertices.length) return state;
+      const current = state.vertices[event.index];
+      if (sameLngLat(current, event.point)) return state;
+      const vertices = state.vertices.slice();
+      vertices[event.index] = event.point;
+      return { ...state, vertices };
+    }
+
+    case 'toggleRoadEdge': {
+      if (!state.closed || event.index < 0 || event.index >= state.vertices.length) return state;
+      if (state.roads.some((r) => r.edgeIndex === event.index)) {
+        return { ...state, roads: state.roads.filter((r) => r.edgeIndex !== event.index), notice: null };
+      }
+      if (state.roads.length >= MAX_ROADS) {
+        return { ...state, notice: `At most ${MAX_ROADS} road edges. Click a highlighted edge to remove it first.` };
+      }
+      const road: RoadState = { edgeIndex: event.index, widthM: null, text: '', error: null };
+      return { ...state, roads: [...state.roads, road], notice: null };
+    }
+
+    case 'setRoadWidthText': {
+      const target = state.roads.find((r) => r.edgeIndex === event.edgeIndex);
+      if (!target) return state;
+      const parsed = parseRoadWidth(event.text);
+      // An invalid entry keeps the previous width, so the results on screen stay put until the box holds a valid number.
+      const next: RoadState = parsed.ok
+        ? { ...target, text: event.text, widthM: parsed.widthM, error: null }
+        : { ...target, text: event.text, error: event.text.trim() === '' ? 'Enter the road width in metres.' : parsed.message };
+      return { ...state, roads: state.roads.map((r) => (r === target ? next : r)) };
+    }
+
+    case 'clearPlot':
+      return state === INITIAL_EDITOR_STATE ? state : INITIAL_EDITOR_STATE;
+  }
+}

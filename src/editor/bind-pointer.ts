@@ -1,0 +1,138 @@
+// Thin binding from map pointer events to editor actions. Hides click-versus-drag, closing the ring and drag-pan toggling.
+import type { Map as MaplibreMap, MapMouseEvent, MapTouchEvent } from 'maplibre-gl';
+import type { AppAction, Store } from '../app/store';
+import type { SceneRenderer } from '../render/scene-types';
+
+type PointerEvent = MapMouseEvent | MapTouchEvent;
+
+/** A click this close (in pixels) to the previous point is the second click of a double-click, not a new corner. */
+const SAME_SPOT_PX = 5;
+
+function isTypingTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
+}
+
+export function bindPointer(map: MaplibreMap, renderer: SceneRenderer, store: Store): () => void {
+  const dispatch = (action: AppAction): void => store.dispatch(action);
+  const canvas = map.getCanvas();
+  let dragging: number | null = null;
+  let dragMoved = false;
+
+  const lngLatOf = (e: PointerEvent): [number, number] => [e.lngLat.lng, e.lngLat.lat];
+
+  const updateCursor = (): void => {
+    const { editor, hover } = store.getState();
+    if (dragging !== null) canvas.style.cursor = 'grabbing';
+    else if (!editor.closed) canvas.style.cursor = 'crosshair';
+    else if (hover?.kind === 'vertex') canvas.style.cursor = 'grab';
+    else if (hover?.kind === 'edge') canvas.style.cursor = 'pointer';
+    else canvas.style.cursor = '';
+  };
+
+  const syncDoubleClickZoom = (): void => {
+    // Drawing closes the ring on double-click, so the map must not also zoom.
+    if (store.getState().editor.closed) map.doubleClickZoom.enable();
+    else map.doubleClickZoom.disable();
+  };
+
+  const unsubscribe = store.subscribe(() => {
+    syncDoubleClickZoom();
+    updateCursor();
+  });
+  syncDoubleClickZoom();
+  updateCursor();
+
+  const onDown = (e: PointerEvent): void => {
+    const { editor } = store.getState();
+    if (!editor.closed) return;
+    const target = renderer.pick(e.point.x, e.point.y);
+    if (target?.kind !== 'vertex') return;
+    dragging = target.index;
+    dragMoved = false;
+    e.preventDefault();
+    map.dragPan.disable();
+    updateCursor();
+  };
+
+  const onMove = (e: PointerEvent): void => {
+    if (dragging !== null) {
+      dragMoved = true;
+      dispatch({ type: 'moveVertex', index: dragging, point: lngLatOf(e) });
+      return;
+    }
+    if (e.type === 'touchmove') return;
+    dispatch({ type: 'hover', target: renderer.pick(e.point.x, e.point.y) });
+  };
+
+  const endDrag = (): void => {
+    if (dragging === null) return;
+    dragging = null;
+    map.dragPan.enable();
+    updateCursor();
+  };
+
+  const onClick = (e: MapMouseEvent): void => {
+    if (dragMoved) {
+      dragMoved = false;
+      return;
+    }
+    const { editor } = store.getState();
+    const target = renderer.pick(e.point.x, e.point.y);
+    if (editor.closed) {
+      if (target?.kind === 'edge') dispatch({ type: 'toggleRoadEdge', index: target.index });
+      return;
+    }
+    if (target?.kind === 'vertex' && target.index === 0 && editor.vertices.length >= 3) {
+      dispatch({ type: 'closePlot' });
+      return;
+    }
+    const last = editor.vertices[editor.vertices.length - 1];
+    if (last) {
+      const p = map.project([last[0], last[1]]);
+      if (Math.hypot(p.x - e.point.x, p.y - e.point.y) < SAME_SPOT_PX) return;
+    }
+    dispatch({ type: 'addVertex', point: lngLatOf(e) });
+  };
+
+  const onDoubleClick = (e: MapMouseEvent): void => {
+    const { editor } = store.getState();
+    if (editor.closed) return;
+    e.preventDefault();
+    dispatch({ type: 'closePlot' });
+  };
+
+  const onKey = (e: KeyboardEvent): void => {
+    if (isTypingTarget(e.target)) return;
+    if (e.key === 'Enter') dispatch({ type: 'closePlot' });
+    else if (e.key === 'Escape') dispatch({ type: 'cancelDrawing' });
+  };
+
+  map.on('mousedown', onDown);
+  map.on('touchstart', onDown);
+  map.on('mousemove', onMove);
+  map.on('touchmove', onMove);
+  map.on('mouseup', endDrag);
+  map.on('touchend', endDrag);
+  map.on('touchcancel', endDrag);
+  map.on('click', onClick);
+  map.on('dblclick', onDoubleClick);
+  window.addEventListener('keydown', onKey);
+  // A release outside the map still has to end the drag, or panning stays disabled.
+  window.addEventListener('mouseup', endDrag);
+
+  return () => {
+    unsubscribe();
+    map.off('mousedown', onDown);
+    map.off('touchstart', onDown);
+    map.off('mousemove', onMove);
+    map.off('touchmove', onMove);
+    map.off('mouseup', endDrag);
+    map.off('touchend', endDrag);
+    map.off('touchcancel', endDrag);
+    map.off('click', onClick);
+    map.off('dblclick', onDoubleClick);
+    window.removeEventListener('keydown', onKey);
+    window.removeEventListener('mouseup', endDrag);
+  };
+}

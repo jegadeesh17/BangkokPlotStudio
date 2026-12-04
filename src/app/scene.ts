@@ -1,0 +1,42 @@
+// Turns app state and the engine's result into the Scene the renderer draws. Pure.
+import { ZONE_OUTLINE } from '../rules';
+import type { EvaluateResult, LngLat } from '../rules';
+import type { EdgeRole, Scene, SceneEdge } from '../render/scene-types';
+import type { AppState } from './store';
+
+function edgesOf(state: AppState): SceneEdge[] {
+  const { vertices, closed, roads } = state.editor;
+  const count = closed ? vertices.length : vertices.length - 1;
+  const edges: SceneEdge[] = [];
+  for (let i = 0; i < count; i++) {
+    const path: [LngLat, LngLat] = [vertices[i], vertices[(i + 1) % vertices.length]];
+    const isRoad = roads.some((r) => r.edgeIndex === i);
+    const isHover = closed && state.hover?.kind === 'edge' && state.hover.index === i;
+    const role: EdgeRole = isRoad ? 'road' : isHover ? 'hover' : 'plain';
+    edges.push({ index: i, path, role });
+  }
+  return edges;
+}
+
+export function buildScene(state: AppState, result: EvaluateResult | null): Scene {
+  const { vertices, closed } = state.editor;
+  const plot = vertices.length === 0 ? null : { ring: vertices, closed, valid: result?.status !== 'invalid' };
+  const scene: Scene = {
+    zone: ZONE_OUTLINE,
+    plot,
+    handles: [...vertices],
+    edges: edgesOf(state),
+    setbackOutline: null,
+    envelope: [],
+    design: null,
+  };
+  if (result?.status !== 'ok') return scene;
+
+  const regime = result.regimes[state.shown];
+  return {
+    ...scene,
+    setbackOutline: regime.envelope.buildable ? regime.envelope.setbackOutline : null,
+    envelope: regime.envelope.blocks,
+    design: { floors: regime.design.floors, pass: regime.design.pass },
+  };
+}

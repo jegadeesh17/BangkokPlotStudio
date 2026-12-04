@@ -3,14 +3,29 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="Draw a plot in Sukhumvit Soi 16-24 and see its allowed building envelope and two concept designs." />
+    <link rel="icon" href="data:," />
     <title>Bangkok Plot Studio</title>
   </head>
   <body>
-    <div id="map"></div>
-    <aside class="title-card">
-      <h1>Bangkok Plot Studio — Zone ย.10-7 (Sukhumvit Soi 16–24)</h1>
-      <p>Skeleton: plot drawing and envelope coming next</p>
-    </aside>
+    <div class="app">
+      <main class="map-area">
+        <div id="map" aria-label="3D map of Sukhumvit Soi 16 to 24"></div>
+        <aside class="legend" aria-label="Map legend">
+          <h2>Legend</h2>
+          <ul>
+            <li><span class="swatch edge"></span>Plot edge</li>
+            <li><span class="swatch road"></span>Road edge</li>
+            <li><span class="swatch setback"></span>Setback line</li>
+            <li><span class="swatch envelope"></span>Allowed envelope</li>
+            <li><span class="swatch pass"></span>Design passes</li>
+            <li><span class="swatch fail"></span>Design fails</li>
+            <li><span class="swatch zone"></span>ย.10-7 outline (approximate)</li>
+          </ul>
+        </aside>
+      </main>
+      <aside id="panel" class="panel" aria-label="Plot and results"></aside>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

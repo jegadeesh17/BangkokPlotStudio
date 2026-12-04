@@ -1,0 +1,46 @@
+// Number and unit formatting for the panel. Pure.
+import type { Unit } from '../rules';
+
+const NBSP = ' ';
+
+const INTEGER = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
+const ONE_DECIMAL = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
+const TWO_DECIMALS = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
+
+export function formatArea(m2: number): string {
+  return `${INTEGER.format(m2)}${NBSP}m²`;
+}
+
+export function formatMetres(m: number): string {
+  return `${TWO_DECIMALS.format(m)}${NBSP}m`;
+}
+
+export function formatLength(m: number): string {
+  return `${ONE_DECIMAL.format(m)}${NBSP}m`;
+}
+
+/** A value with its unit; null means the value depends on something the user has not entered yet. */
+export function formatValue(value: number | null, unit: Unit): string {
+  if (value === null) return '–';
+  switch (unit) {
+    case 'm':
+      return formatMetres(value);
+    case 'm2':
+      return formatArea(value);
+    case 'percent':
+      return `${TWO_DECIMALS.format(value)}%`;
+    case 'ratio':
+      return `${TWO_DECIMALS.format(value)}${NBSP}:${NBSP}1`;
+  }
+}
+
+const COMPARATOR_TEXT = { '<': 'under', '<=': 'at most', '>=': 'at least' } as const;
+
+export function formatRequirement(comparator: '<' | '<=' | '>=', value: number, unit: Unit): string {
+  return `${COMPARATOR_TEXT[comparator]} ${formatValue(value, unit)}`;
+}
+
+/** Engine messages and rule text write the unit as "m2"; show it as m². */
+export function superscriptUnits(text: string): string {
+  return text.replace(/\bm2\b/g, 'm²');
+}
