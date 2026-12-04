@@ -18,6 +18,7 @@ __pycache__/
 # private working notes and exported transcripts (submitted through the server, never committed)
 notes/
 transcripts/
+research/
 
 # OS / editor
 .DS_Store
