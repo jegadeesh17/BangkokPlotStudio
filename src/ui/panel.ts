@@ -171,7 +171,7 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
       children.push(
         h('h2', {}, 'The calculation failed'),
         h('p', { class: 'callout error' }, 'The rules engine hit an error, so no envelope or designs are shown for this plot.'),
-        h('p', { class: 'muted' }, 'Drag a corner to try a different outline, or clear the plot and draw it again.'),
+        h('p', { class: 'muted' }, 'Change a road width, drag a corner to try a different outline, or clear the plot and draw it again.'),
         clearButton(),
       );
     } else if (vertices.length === 0) {
@@ -237,12 +237,8 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
     messagesEl.replaceChildren(...children);
   }
 
-  function renderRoads(state: AppState, result: EvaluateResult | null, error: string | null): void {
-    if (error !== null) {
-      // Hidden, not removed: a row that is taken out of the page while it has focus drops the user's place.
-      roadsEl.hidden = true;
-      return;
-    }
+  // The rows stay while the engine reports an error, so a road width that triggered it can be corrected (AC-88).
+  function renderRoads(state: AppState, result: EvaluateResult | null): void {
     const show = state.editor.closed && result?.status !== 'invalid';
     roadsEl.hidden = !show || state.editor.roads.length === 0;
     const wanted = show ? state.editor.roads : [];
@@ -329,7 +325,7 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
       syncBuildingType(state.buildingType);
       renderStep(state, result, error);
       renderMessages(state, result, error);
-      renderRoads(state, result, error);
+      renderRoads(state, result);
       renderResults(state, result);
       syncStepper(state, result);
     },

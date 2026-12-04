@@ -37,24 +37,35 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
   // Hovering or switching the shown design changes the state but not the engine's input, so reuse the last result.
   let lastKey: string | null = null;
   let lastResult: EvaluateResult | null = null;
+  // The input the engine last threw on, and why. The same input is not run (or logged) again on every frame; any other
+  // input tries again, and a later success clears it.
+  let failedKey: string | null = null;
+  let failedMessage: string | null = null;
 
   const frame = (): void => {
     pending = null;
     const state = store.getState();
     const input = toEvaluateInput(state);
     const key = input === null ? null : JSON.stringify(input);
+    if (key !== null && key === failedKey) {
+      onFrame({ state, result: null, error: failedMessage });
+      return;
+    }
     let error: string | null = null;
     if (key !== lastKey || (input !== null && lastResult === null)) {
       try {
         lastResult = input === null ? null : run(input);
         lastKey = key;
+        failedKey = null;
+        failedMessage = null;
       } catch (cause) {
-        // Never keep an earlier result on screen for a plot the engine could not handle. Forgetting the key makes the
-        // next frame try again, so the panel recovers as soon as the input is something the engine accepts.
+        // Never keep an earlier result on screen for a plot the engine could not handle.
         console.error('The rules engine failed', cause);
         lastResult = null;
         lastKey = null;
         error = cause instanceof Error && cause.message ? cause.message : String(cause);
+        failedKey = key;
+        failedMessage = error;
       }
     }
     onFrame({ state, result: lastResult, error });

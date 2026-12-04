@@ -135,11 +135,13 @@ describe('frame scheduler', () => {
     expect(frames[1].error).toBe('clipper blew up');
     expect(log).toHaveBeenCalled();
 
-    // A later frame with the same failing input tries again instead of reusing a cached result.
+    // The same failing input is not evaluated or logged again; the frame still carries the error.
+    const calls = evaluate.mock.calls.length;
     store.dispatch({ type: 'hover', target: { kind: 'edge', index: 1 } });
     clock.tick();
     expect(frames[2].result).toBeNull();
     expect(frames[2].error).toBe('clipper blew up');
+    expect(evaluate).toHaveBeenCalledTimes(calls);
 
     evaluate.mockImplementation(() => FIXTURE_RESULT);
     store.dispatch({ type: 'moveVertex', index: 0, point: [100.5, 13.72] });
@@ -159,5 +161,63 @@ describe('frame scheduler', () => {
     clock.tick();
     expect(frames[0].error).toBe('plain string');
     log.mockRestore();
+  });
+
+  // AC-88: the engine is not re-run (and re-logged) on every frame for an input it already failed on.
+  it('AC-88 evaluates a failing input once, then retries on a changed input and clears the error on success', () => {
+    const { clock, store, frames, evaluate } = setup();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    closeFixturePlot(store);
+    clock.tick();
+    evaluate.mockClear();
+    evaluate.mockImplementation(() => {
+      throw new Error('boom');
+    });
+
+    store.dispatch({ type: 'moveVertex', index: 0, point: [100.5, 13.71] });
+    clock.tick();
+    expect(evaluate).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(frames.at(-1)?.error).toBe('boom');
+
+    for (let i = 0; i < 3; i++) {
+      store.dispatch({ type: 'hover', target: { kind: 'edge', index: i } });
+      clock.tick();
+    }
+    expect(evaluate).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(frames.at(-1)?.error).toBe('boom');
+    expect(frames.at(-1)?.result).toBeNull();
+
+    // A changed input is tried again, and fails again with its own error.
+    evaluate.mockImplementation(() => {
+      throw new Error('boom 2');
+    });
+    store.dispatch({ type: 'moveVertex', index: 0, point: [100.5, 13.72] });
+    clock.tick();
+    expect(evaluate).toHaveBeenCalledTimes(2);
+    expect(frames.at(-1)?.error).toBe('boom 2');
+
+    // Success clears the error; going back to the first failing input then tries it again.
+    evaluate.mockImplementation(() => FIXTURE_RESULT);
+    store.dispatch({ type: 'moveVertex', index: 0, point: [100.5, 13.73] });
+    clock.tick();
+    expect(frames.at(-1)?.error).toBeNull();
+    expect(frames.at(-1)?.result).toBe(FIXTURE_RESULT);
+    evaluate.mockImplementation(() => {
+      throw new Error('boom 3');
+    });
+    store.dispatch({ type: 'moveVertex', index: 0, point: [100.5, 13.71] });
+    clock.tick();
+    expect(frames.at(-1)?.error).toBe('boom 3');
+    log.mockRestore();
+  });
+
+  it('AC-88 does not treat an input that was never evaluated as failed when the plot is not closed', () => {
+    const { clock, store, frames, evaluate } = setup();
+    store.dispatch({ type: 'addVertex', point: [100.5, 13.7] });
+    clock.tick();
+    expect(evaluate).not.toHaveBeenCalled();
+    expect(frames[0].error).toBeNull();
   });
 });

@@ -46,6 +46,27 @@ const check = (ok, message) => {
   if (!ok) failures.push(message);
 };
 
+// The app redraws on the next animation frame, and map state follows the camera, so a value read right after an action can
+// still be the old one. This reads again every 100 ms until `ok(value)` holds or the timeout passes, and returns the last
+// value read, so the check that follows reports what the page really showed.
+async function eventually(read, ok = Boolean, timeoutMs = 10_000) {
+  const end = Date.now() + timeoutMs;
+  let value = await read();
+  while (!ok(value) && Date.now() < end) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    value = await read();
+  }
+  return value;
+}
+
+// Console errors a step provokes on purpose. Each entry allows one kind of message, and counts how often it was seen.
+const expectedConsoleErrors = [];
+function expectConsoleError(matches) {
+  const entry = { matches, hits: 0 };
+  expectedConsoleErrors.push(entry);
+  return entry;
+}
+
 // Plot P1: 40 m wide, 50 m deep, centred on the map centre, on the WGS84 ellipsoid.
 function metresToLngLat([x, y]) {
   const a = 6378137;
@@ -112,7 +133,11 @@ async function openApp(browser, viewport) {
   await context.route(/^https:\/\/tiles\.openfreemap\.org\//, serveFromNode);
   const page = await context.newPage();
   page.on('console', (m) => {
-    if (m.type() === 'error') consoleErrors.push(`${m.text()} ${m.location().url ?? ''}`);
+    if (m.type() !== 'error') return;
+    const url = m.location().url ?? '';
+    const expected = expectedConsoleErrors.find((entry) => entry.matches(m.text(), url));
+    if (expected) expected.hits++;
+    else consoleErrors.push(`${m.text()} ${url}`);
   });
   page.on('pageerror', (e) => consoleErrors.push(`pageerror: ${e.message}`));
   page.on('response', (r) => {
@@ -441,19 +466,20 @@ async function checkBuildingTypeAndThaiUnits(browser) {
     const sqWah = Math.round(m2 / 4);
     return `${Math.floor(sqWah / 400)} rai ${Math.floor((sqWah % 400) / 100)} ngan ${sqWah % 100} sq wah`;
   };
-  const areaBefore = flat(await page.locator('.step .facts dd').first().innerText());
-  await dispatchAll([{ type: 'moveVertex', index: 2, point: metresToLngLat([30, 25]) }]);
-  // Wait for a real area figure that differs from the old one: while the panel redraws the row can be missing or empty,
-  // and an "anything but the old text" test would pass on that gap and read the old figure afterwards.
-  await page.waitForFunction(
-    (b) => {
-      const text = document.querySelector('.step .facts dd')?.textContent.replace(/\s+/g, ' ').replace(/\u00a0/g, ' ').trim() ?? '';
-      return /^[\d,.]+ m\u00b2/.test(text) && text !== b;
-    },
-    areaBefore,
-    { timeout: 15_000 },
-  );
-  const areaAfter = flat(await page.locator('.step .facts dd').first().innerText());
+  // The area row is read the same way before and after, in the page, as the text a user sees (the Thai line is a block, so its
+  // text is separated by whitespace in innerText but not in textContent). An empty or missing row while the panel redraws
+  // gives '', which never counts as a figure.
+  const areaRow = () =>
+    page.evaluate(() => (document.querySelector('.step .facts dd')?.innerText ?? '').replace(/\s+/g, ' ').replace(/\u00a0/g, ' ').trim());
+  const isAreaFigure = (text) => /^[\d,.]+ m\u00b2 \d+ rai \d+ ngan \d+ sq wah$/.test(text);
+  const areaBefore = await eventually(areaRow, isAreaFigure);
+  check(isAreaFigure(areaBefore), `the area row shows a figure before the vertex move ("${areaBefore}") (AC-69)`);
+  const moved = await page.evaluate((point) => {
+    window.__plotStudio.dispatch({ type: 'moveVertex', index: 2, point });
+    return true;
+  }, metresToLngLat([30, 25]));
+  check(moved, 'the vertex move was dispatched on a closed plot with results (AC-69)');
+  const areaAfter = await eventually(areaRow, (text) => isAreaFigure(text) && text !== areaBefore, 15_000);
   const m2After = Number(areaAfter.match(/^([\d,.]+) m²/)?.[1].replace(/,/g, ''));
   check(areaAfter !== areaBefore && areaAfter.includes(thaiOf(m2After)) && !areaAfter.includes('1 rai 1 ngan 0 sq wah'), `a vertex move updates the Thai units with the m² figure ("${areaBefore}" to "${areaAfter}") (AC-69)`);
 
@@ -497,6 +523,96 @@ async function checkMapFailure(browser) {
   await page.waitForFunction(() => document.querySelector('#panel')?.innerText.includes('Drawing the plot'), null, { timeout: 10_000 });
   check(true, 'drawing works once the map has loaded');
   await context.close();
+}
+
+// AC-87: once the map has loaded, one tile request that fails does not bring the full-screen error back, and the map stays
+// usable. The aborted request is the only console message this step allows.
+async function checkTileFailureAfterLoad(browser) {
+  const page = await openApp(browser, { width: 1440, height: 900 });
+  await page.waitForSelector('.map-status.loading', { state: 'hidden', timeout: 30_000 });
+  const noticeShown = () => page.locator('.map-status.failed').isVisible();
+  check(!(await noticeShown()), 'no map failure notice after the first load (AC-87)');
+
+  let armed = false;
+  let abortedUrl = null;
+  // Registered after the load, so it runs before the route that serves tiles from Node and passes every other request on.
+  await page.context().route(/^https:\/\/tiles\.openfreemap\.org\/.*\.pbf/, (route) => {
+    if (!armed) return route.fallback();
+    armed = false;
+    abortedUrl = route.request().url();
+    const aborted = abortedUrl;
+    expectConsoleError((_text, url) => url === aborted);
+    return route.abort();
+  });
+  armed = true;
+  // A view the map has not loaded yet, so it has to ask for tiles.
+  await page.evaluate(() => window.__plotStudio.map.jumpTo({ center: [100.66, 13.8], zoom: 15.3 }));
+  await eventually(async () => abortedUrl, Boolean, 30_000);
+  check(abortedUrl !== null, 'one tile request was aborted after the first load (AC-87)');
+  await eventually(() => page.evaluate(() => window.__plotStudio.map.loaded()), Boolean, 30_000);
+  await page.waitForTimeout(500);
+  check(!(await noticeShown()), 'a tile that fails after the first load does not show the full-screen map error (AC-87)');
+
+  // The map still pans and zooms, and drawing still starts.
+  const box = await page.locator('#map').boundingBox();
+  const mid = [box.x + box.width / 2, box.y + box.height / 2];
+  const start = await camera(page);
+  await page.mouse.move(...mid);
+  await page.mouse.wheel(0, -400);
+  const zoomed = await eventually(() => camera(page), (c) => c.zoom > start.zoom + 0.2);
+  check(zoomed.zoom > start.zoom + 0.2, `the map still zooms after a failed tile (${start.zoom.toFixed(2)} to ${zoomed.zoom.toFixed(2)}) (AC-87)`);
+  await page.mouse.move(mid[0] + 150, mid[1]);
+  await page.mouse.down();
+  await page.mouse.move(mid[0] - 150, mid[1], { steps: 12 });
+  await page.mouse.up();
+  const panned = await eventually(() => camera(page), (c) => Math.abs(c.lng - zoomed.lng) > 1e-6 || Math.abs(c.lat - zoomed.lat) > 1e-6);
+  check(Math.abs(panned.lng - zoomed.lng) > 1e-6 || Math.abs(panned.lat - zoomed.lat) > 1e-6, 'the map still pans after a failed tile (AC-87)');
+  await page.mouse.click(...mid);
+  await page.waitForFunction(() => document.querySelector('#panel')?.innerText.includes('Drawing the plot'), null, { timeout: 10_000 });
+  check(true, 'drawing still starts after a failed tile (AC-87)');
+  await eventually(() => page.evaluate(() => window.__plotStudio.map.loaded()), Boolean, 30_000);
+  check(!(await noticeShown()), 'the map failure notice is still hidden at the end of the step (AC-87)');
+  await page.context().close();
+}
+
+// AC-88: when the engine throws, the road rows and Clear stay usable, and a valid width brings the results back. The throw is
+// forced once through the test hook, and that logged error is the only console message this step allows.
+async function checkEngineErrorRecovery(browser) {
+  const page = await openApp(browser, { width: 1440, height: 900 });
+  const forced = expectConsoleError((text) => text.includes('The rules engine failed') && text.includes('Forced engine failure'));
+  await page.evaluate(
+    ({ points }) => {
+      const { dispatch } = window.__plotStudio;
+      for (const point of points) dispatch({ type: 'addVertex', point });
+      dispatch({ type: 'closePlot' });
+      dispatch({ type: 'toggleRoadEdge', index: 0 });
+      dispatch({ type: 'setRoadWidthText', edgeIndex: 0, text: '12' });
+    },
+    { points: P1 },
+  );
+  await page.waitForSelector('.design', { timeout: 10_000 });
+  const hook = await page.evaluate(() => typeof window.__plotStudio.failNextEvaluate);
+  check(hook === 'function', 'the test hook failNextEvaluate is present under ?test (AC-88)');
+
+  await page.evaluate((point) => {
+    window.__plotStudio.failNextEvaluate();
+    window.__plotStudio.dispatch({ type: 'moveVertex', index: 2, point });
+  }, metresToLngLat([30, 25]));
+  await page.waitForFunction(() => document.querySelector('#panel .callout.error')?.textContent.includes('rules engine hit an error'), null, { timeout: 10_000 });
+  check((await panelText(page)).includes('The calculation failed'), 'a forced engine error shows the error message (AC-88)');
+  check((await page.locator('.design').count()) === 0, 'no design card is shown while the engine reports an error (AC-88)');
+
+  const widthBox = page.locator('.road-row input');
+  check((await page.locator('.road-row').count()) === 1 && (await widthBox.isVisible()), 'the road row stays visible while the engine reports an error (AC-88)');
+  check((await widthBox.isEnabled()) && (await widthBox.isEditable()), 'the road width box stays enabled and editable (AC-88)');
+  check((await page.locator('[data-action="remove-road"]').isEnabled()) && (await page.locator('[data-action="clear"]').isEnabled()), 'the remove control and Clear stay enabled (AC-88)');
+
+  await widthBox.fill('14');
+  await page.waitForSelector('.design', { timeout: 10_000 });
+  const recovered = await eventually(async () => ({ error: await page.locator('#panel .callout.error').count(), designs: await page.locator('.design').count() }), (r) => r.error === 0 && r.designs === 2);
+  check(recovered.error === 0 && recovered.designs === 2, 'a valid road width brings both designs back without a reload (AC-88)');
+  check(forced.hits === 1, `the forced engine error was logged once, not on every frame (${forced.hits}) (AC-88)`);
+  await page.context().close();
 }
 
 // Metres from the map centre to longitude and latitude, for plots drawn through the test hook.
@@ -599,8 +715,9 @@ async function main() {
     check(underP1.layer !== null, 'the style has a 3D building layer to cut');
     check(underP1.source > 0, `P1 sits over real buildings in the map data (${underP1.source} touching)`);
     await page.waitForFunction(() => window.__plotStudio.map.loaded(), null, { timeout: 15_000 });
-    check((await buildingsTouching(page, P1)).rendered === 0, 'no real building is drawn inside the closed plot (AC-26)');
-    const tealAfter = await tealPixels(page, await plotScreenBox(page, P1));
+    const renderedUnderP1 = await eventually(() => buildingsTouching(page, P1), (b) => b.rendered === 0);
+    check(renderedUnderP1.rendered === 0, 'no real building is drawn inside the closed plot (AC-26)');
+    const tealAfter = await eventually(async () => tealPixels(page, await plotScreenBox(page, P1)), (n) => n - tealBefore > 300);
     check(tealAfter - tealBefore > 300, `the passing design is drawn over the plot once a road is chosen (+${tealAfter - tealBefore} teal pixels) (AC-26)`);
     await page.screenshot({ path: SHOT });
     console.log(`screenshot: ${SHOT}`);
@@ -612,9 +729,19 @@ async function main() {
     check((await page.locator('#design-panel-A').isVisible()) && !(await page.locator('#design-panel-B').isVisible()), 'only the selected design shows its card');
     const verdictLines = await page.locator('.verdict').allInnerTexts();
     check(verdictLines.length === 2 && verdictLines[0].startsWith('Design A') && verdictLines[1].startsWith('Design B'), `each design has a verdict line under the tabs (${verdictLines.join(' | ')})`);
+    // The tabs, their tab-order values and the cards follow the store on the next frame, so every read below polls.
+    const tabState = async () => ({
+      selectedA: await page.locator('#design-tab-A').getAttribute('aria-selected'),
+      selectedB: await page.locator('#design-tab-B').getAttribute('aria-selected'),
+      tabindexA: await page.locator('#design-tab-A').getAttribute('tabindex'),
+      tabindexB: await page.locator('#design-tab-B').getAttribute('tabindex'),
+      cardA: await page.locator('#design-panel-A').isVisible(),
+      cardB: await page.locator('#design-panel-B').isVisible(),
+    });
     await page.click('[data-action="show-B"]');
-    check((await page.locator('#design-tab-B').getAttribute('aria-selected')) === 'true', 'the design tabs switch to Design B');
-    check((await page.locator('#design-panel-B').isVisible()) && !(await page.locator('#design-panel-A').isVisible()), 'Design B shows its card and Design A hides its own');
+    const afterClickB = await eventually(tabState, (t) => t.selectedB === 'true' && t.cardB && !t.cardA);
+    check(afterClickB.selectedB === 'true', 'the design tabs switch to Design B');
+    check(afterClickB.cardB && !afterClickB.cardA, 'Design B shows its card and Design A hides its own');
     await page.locator('#design-tab-B').focus();
     await page.keyboard.press('Home');
     await page.waitForFunction(() => document.activeElement?.id === 'design-tab-A' && document.activeElement.getAttribute('aria-selected') === 'true', null, { timeout: 5_000 });
@@ -627,7 +754,9 @@ async function main() {
     await page.keyboard.press('End');
     await page.waitForFunction(() => document.activeElement?.id === 'design-tab-B', null, { timeout: 5_000 });
     check(true, 'the arrows wrap round and End selects the last tab');
-    check((await page.locator('#design-tab-A').getAttribute('tabindex')) === '-1', 'only the selected tab is in the tab order');
+    // Focus moves at once but the tab-order values change on the next frame, so wait for them rather than reading once.
+    const finalTabs = await eventually(tabState, (t) => t.selectedB === 'true' && t.selectedA === 'false' && t.tabindexA === '-1' && t.tabindexB === '0');
+    check(finalTabs.tabindexA === '-1' && finalTabs.tabindexB === '0', `only the selected tab is in the tab order (A ${finalTabs.tabindexA}, B ${finalTabs.tabindexB})`);
     await settle(page);
     await page.screenshot({ path: SHOT_DESIGN_B });
     console.log(`screenshot: ${SHOT_DESIGN_B}`);
@@ -638,25 +767,27 @@ async function main() {
     check((await page.locator('.design').count()) === 2, 'previous results stay while the width is invalid (AC-10)');
     await page.fill('.road-row input', '12');
 
-    // Drag a vertex through the hook, as the editor would: results update without a reload (AC-37).
-    const before = await panelText(page);
+    // Drag a vertex through the hook, as the editor would: results update without a reload (AC-37). The panel is first
+    // allowed to settle on the corrected width, so the change waited for below can only come from the vertex move.
+    await page.waitForFunction(() => document.querySelector('.field-error')?.hidden !== false, null, { timeout: 10_000 });
+    const plotAreaRow = () => page.evaluate(() => (document.querySelector('.step .facts dd')?.innerText ?? '').replace(/\s+/g, ' ').trim());
+    const areaWas = await eventually(plotAreaRow, (t) => /^[\d,.]+ m/.test(t));
     await page.evaluate(
       ({ point }) => window.__plotStudio.dispatch({ type: 'moveVertex', index: 2, point }),
       { point: metresToLngLat([30, 25]) },
     );
-    await page.waitForFunction((b) => document.querySelector('#panel').innerText !== b, before, { timeout: 10_000 });
-    check(true, 'moving a vertex updates the panel (AC-37)');
+    const areaMoved = await eventually(plotAreaRow, (t) => /^[\d,.]+ m/.test(t) && t !== areaWas);
+    check(areaMoved !== areaWas, `moving a vertex updates the panel ("${areaWas}" to "${areaMoved}") (AC-37)`);
     const P1_MOVED = [P1[0], P1[1], metresToLngLat([30, 25]), P1[3]];
     await page.waitForFunction(() => window.__plotStudio.map.loaded(), null, { timeout: 15_000 });
-    await page.waitForTimeout(500);
-    check((await buildingsTouching(page, P1_MOVED)).rendered === 0, 'buildings are cut again for the moved plot outline (AC-37)');
+    const renderedUnderMoved = await eventually(() => buildingsTouching(page, P1_MOVED), (b) => b.rendered === 0);
+    check(renderedUnderMoved.rendered === 0, 'buildings are cut again for the moved plot outline (AC-37)');
 
     // Real mouse clicks: clear, then draw four corners, close on the first, click an edge, type a width.
     await page.click('[data-action="clear"]');
     await page.waitForFunction(() => document.querySelector('#panel')?.innerText.includes('Draw your plot'), null, { timeout: 10_000 });
     await page.waitForFunction(() => window.__plotStudio.map.loaded(), null, { timeout: 15_000 });
-    await page.waitForTimeout(500);
-    const afterClear = await buildingsTouching(page, P1);
+    const afterClear = await eventually(() => buildingsTouching(page, P1), (b) => b.rendered > 0);
     check(afterClear.rendered > 0, `the buildings return after the plot is cleared (${afterClear.rendered} drawn)`);
     const corners = await page.evaluate(
       ({ points }) => {
@@ -773,6 +904,8 @@ async function main() {
     await checkPanelStates(browser);
     await checkBuildingTypeAndThaiUnits(browser);
     await checkMapFailure(browser);
+    await checkTileFailureAfterLoad(browser);
+    await checkEngineErrorRecovery(browser);
 
     // Layout at phone width: no horizontal scroll.
     const phone = await openApp(browser, { width: 390, height: 844 });

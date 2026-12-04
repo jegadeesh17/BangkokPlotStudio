@@ -50,6 +50,57 @@ function plotMaskFilter(ring: readonly LngLat[]): FilterSpecification {
   return ['!', ['<=', ['distance', polygon], 0]] as unknown as FilterSpecification;
 }
 
+/** The part of a map that decides the status: it reports idle and error events. */
+export interface MapEventSource {
+  on(type: 'idle', listener: () => void): unknown;
+  on(type: 'error', listener: (event: { error?: unknown; sourceId?: string }) => void): unknown;
+}
+
+export interface StatusMachine {
+  status(): BasemapStatus;
+  onStatus(listener: (status: BasemapStatus) => void): () => void;
+  /** Used by Retry: back to loading until the map next goes idle. */
+  markLoading(): void;
+}
+
+/**
+ * Decides when the full-screen map failure shows. A style failure, or any failure before the map first goes idle, is
+ * an error. After that first idle, a failed tile (an error event that carries a source id) is logged and ignored, so one
+ * bad tile never takes the working map away from the user (AC-87).
+ */
+export function createStatusMachine(emitter: MapEventSource): StatusMachine {
+  let status: BasemapStatus = 'loading';
+  let hasBeenIdle = false;
+  const listeners = new Set<(status: BasemapStatus) => void>();
+  const setStatus = (next: BasemapStatus): void => {
+    if (next === status) return;
+    status = next;
+    for (const listener of [...listeners]) listener(next);
+  };
+  emitter.on('idle', () => {
+    hasBeenIdle = true;
+    if (status === 'loading') setStatus('ready');
+  });
+  emitter.on('error', (event) => {
+    // A request cancelled because the camera moved on is not a failure.
+    if ((event.error as Error | undefined)?.name === 'AbortError') return;
+    if (hasBeenIdle && event.sourceId !== undefined) {
+      console.warn('Map tile failed to load', event.error);
+      return;
+    }
+    console.warn('Map error', event.error);
+    setStatus('error');
+  });
+  return {
+    status: () => status,
+    onStatus(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    markLoading: () => setStatus('loading'),
+  };
+}
+
 export function createBasemap(container: string | HTMLElement): Basemap {
   const element = typeof container === 'string' ? document.getElementById(container) : container;
   const map = new MaplibreMap({
@@ -93,22 +144,7 @@ export function createBasemap(container: string | HTMLElement): Basemap {
   };
 
   let styleLoaded = false;
-  let status: BasemapStatus = 'loading';
-  const listeners = new Set<(status: BasemapStatus) => void>();
-  const setStatus = (next: BasemapStatus): void => {
-    if (next === status) return;
-    status = next;
-    for (const listener of [...listeners]) listener(next);
-  };
-  map.on('idle', () => {
-    if (status === 'loading') setStatus('ready');
-  });
-  map.on('error', (event) => {
-    // A request cancelled because the camera moved on is not a failure.
-    if ((event.error as Error | undefined)?.name === 'AbortError') return;
-    console.warn('Map error', event.error);
-    setStatus('error');
-  });
+  const statusMachine = createStatusMachine(map);
 
   map.on('load', () => {
     styleLoaded = true;
@@ -139,8 +175,8 @@ export function createBasemap(container: string | HTMLElement): Basemap {
   });
 
   const retry = (): void => {
-    if (status !== 'error') return;
-    setStatus('loading');
+    if (statusMachine.status() !== 'error') return;
+    statusMachine.markLoading();
     if (!styleLoaded) {
       // The style never arrived; asking again fires the load event, which finishes the setup above.
       map.setStyle(MAP_SETTINGS.style);
@@ -158,11 +194,8 @@ export function createBasemap(container: string | HTMLElement): Basemap {
   return {
     map,
     isStyleReady: () => styleLoaded,
-    status: () => status,
-    onStatus(listener) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
+    status: statusMachine.status,
+    onStatus: statusMachine.onStatus,
     retry,
     setBuildingsFaded(next: boolean) {
       faded = next;

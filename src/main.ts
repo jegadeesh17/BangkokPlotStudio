@@ -12,6 +12,8 @@ import { createStore } from './app/store';
 import type { AppAction } from './app/store';
 import { createBasemap } from './basemap/basemap';
 import { bindPointer } from './editor/bind-pointer';
+import { evaluate } from './rules';
+import type { EvaluateInput, EvaluateResult } from './rules';
 import { DeckSceneRenderer } from './render/deck-renderer';
 import { initLegend } from './ui/legend';
 import { createMapStatus } from './ui/map-status';
@@ -23,7 +25,12 @@ setWorkerUrl(maplibreWorkerUrl);
 declare global {
   interface Window {
     /** Only present when the URL contains ?test; the browser check drives the app through it. */
-    __plotStudio?: { map: MaplibreMap; dispatch: (action: AppAction) => void };
+    __plotStudio?: {
+      map: MaplibreMap;
+      dispatch: (action: AppAction) => void;
+      /** Makes the next rules-engine call throw once, so the browser check can see the error state (AC-88). */
+      failNextEvaluate: () => void;
+    };
   }
 }
 
@@ -74,12 +81,26 @@ const mapStatus = createMapStatus(mapArea, () => basemap.retry());
 basemap.onStatus((status) => mapStatus.set(status));
 mapStatus.set(basemap.status());
 
+// Only under ?test: a switch that makes the engine throw once. Without ?test the scheduler gets the real engine.
+const testMode = new URLSearchParams(window.location.search).has('test');
+let failNext = false;
+const evaluateForScheduler = testMode
+  ? (input: EvaluateInput): EvaluateResult => {
+      if (failNext) {
+        failNext = false;
+        throw new Error('Forced engine failure (test hook)');
+      }
+      return evaluate(input);
+    }
+  : undefined;
+
 let buildingsFaded = false;
 let wasClosed = false;
 let hadWidth = false;
 let maskedRing: unknown = null;
 const scheduler = createScheduler({
   store,
+  evaluate: evaluateForScheduler,
   onFrame: (frame) => {
     latestFrame = frame;
     renderer.render(buildScene(frame.state, frame.result));
@@ -108,6 +129,12 @@ const scheduler = createScheduler({
 bindPointer(basemap.map, renderer, store, () => basemap.isStyleReady());
 scheduler.flush();
 
-if (new URLSearchParams(window.location.search).has('test')) {
-  window.__plotStudio = { map: basemap.map, dispatch: store.dispatch };
+if (testMode) {
+  window.__plotStudio = {
+    map: basemap.map,
+    dispatch: store.dispatch,
+    failNextEvaluate: () => {
+      failNext = true;
+    },
+  };
 }
