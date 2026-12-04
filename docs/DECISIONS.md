@@ -7,7 +7,7 @@ Why the tool is scoped and built the way it is, including the calls we made wher
 | [ADR-0001](#adr-0001-model-the-2013-comprehensive-plan-not-the-2026-draft) | Model the 2013 Comprehensive Plan, not the 2026 draft | Accepted | 2026-12-04 |
 | [ADR-0002](#adr-0002-one-zone-sukhumvit-soi-16-24-with-a-boundary-traced-from-the-official-map) | One zone, Sukhumvit Soi 16-24, with a boundary traced from the official map | Accepted | 2026-12-04 |
 | [ADR-0003](#adr-0003-exclude-the-far-bonus) | Exclude the FAR bonus | Accepted | 2026-12-04 |
-| [ADR-0004](#adr-0004-condominium-is-the-only-building-type) | Condominium is the only building type | Accepted | 2026-12-04 |
+| [ADR-0004](#adr-0004-condominium-is-the-only-building-type) | Condominium is the only building type | Superseded by ADR-0022 | 2026-12-04 |
 | [ADR-0005](#adr-0005-road-input-by-clicking-a-plot-edge-and-typing-its-width) | Road input by clicking a plot edge and typing its width | Accepted | 2026-12-04 |
 | [ADR-0006](#adr-0006-two-designs-follow-the-two-legal-regimes) | Two designs follow the two legal regimes | Accepted | 2026-12-04 |
 | [ADR-0007](#adr-0007-open-space-counts-at-ground-level-only) | Open space counts at ground level only | Accepted | 2026-12-04 |
@@ -25,6 +25,13 @@ Why the tool is scoped and built the way it is, including the calls we made wher
 | [ADR-0019](#adr-0019-a-small-custom-plot-editor-instead-of-a-drawing-library) | A small custom plot editor instead of a drawing library | Accepted | 2026-12-04 |
 | [ADR-0020](#adr-0020-deckgl-interleaved-on-maplibre-6-through-a-compatibility-shim) | deck.gl interleaved on MapLibre 6 through a compatibility shim | Accepted | 2026-12-04 |
 | [ADR-0021](#adr-0021-minimum-floor-plate-of-400-m-for-the-tower) | Minimum floor plate of 400 m² for the tower | Accepted | 2026-12-04 |
+| [ADR-0022](#adr-0022-office-as-the-second-building-type-provisional-owner-to-confirm) | Office as the second building type (Provisional: owner to confirm) | Accepted | 2026-12-04 |
+| [ADR-0023](#adr-0023-envelope-stages-for-the-rule-stepper) | Envelope stages for the rule stepper | Accepted | 2026-12-04 |
+| [ADR-0024](#adr-0024-suggested-road-edge-from-the-maps-road-lines-width-stays-typed) | Suggested road edge from the map's road lines; width stays typed | Accepted | 2026-12-04 |
+| [ADR-0025](#adr-0025-shareable-state-in-the-page-address) | Shareable state in the page address | Accepted | 2026-12-04 |
+| [ADR-0026](#adr-0026-design-a-fills-its-floor-area-limit-with-the-widest-plate-that-reaches-it) | Design A fills its floor-area limit with the widest plate that reaches it | Accepted | 2026-12-04 |
+| [ADR-0027](#adr-0027-cut-line-for-the-second-release) | Cut line for the second release | Accepted | 2026-12-04 |
+| [ADR-0028](#adr-0028-threejs-not-pursued-in-the-second-release) | three.js not pursued in the second release | Accepted | 2026-12-04 |
 
 ## ADR-0001: Model the 2013 Comprehensive Plan, not the 2026 draft
 
@@ -92,7 +99,7 @@ Results are conservative. A developer pursuing the bonus needs an architect's as
 ## ADR-0004: Condominium is the only building type
 
 Date: 2026-12-04
-Status: Accepted
+Status: Superseded by ADR-0022
 
 ### Context
 Each building type brings its own parking, access and open-space rules. The target user is a condominium developer.
@@ -299,6 +306,8 @@ Buildings without a mapped height show at a default 10 m. Coverage is good here 
 Date: 2026-12-04
 Status: Accepted
 
+Amended by [ADR-0026](#adr-0026-design-a-fills-its-floor-area-limit-with-the-widest-plate-that-reaches-it) (accepted 2026-12-04): when Design A's widest plate would stop short of its floor-area limit, a smaller plate that reaches it is used instead. The rest of this decision stands.
+
 ### Context
 Two concept designs must fit their envelopes, be visibly different, and be generated deterministically so they can be tested.
 
@@ -433,3 +442,158 @@ The project owner chose a fixed 400 m² minimum. Any floor under 400 m² is drop
 
 ### Explicit Trade-offs Accepted
 On narrow roads and small plots Design B can reach less floor area than the law allows, so it no longer always shows the legal maximum; the note makes that visible. Design A may lose its top floors on plots where the height plane cuts them small. The 400 m² constant lives in `src/rules/designs.ts` and needs its own test.
+
+## ADR-0022: Office as the second building type (Provisional: owner to confirm)
+
+Date: 2026-12-04
+Status: Accepted
+
+Supersedes [ADR-0004](#adr-0004-condominium-is-the-only-building-type). The project owner confirmed every modelling choice below on 2026-12-04. Provisional: owner to confirm the legal reading only, that is, whether the cited clauses apply to an office building in ย.10-7 as we read them. If that reading changes, the values in `src/rules/regulations.ts` change; the way they are modelled does not.
+
+### Context
+The project owner asked for a second building type so a developer can compare a condominium with an office on the same plot. Each building type has its own rules, and we only model a rule when our research supports it. Our two research reports (2026-12-04) support two differences for a non-residential building in ย.10-7; nothing else in them differs for an office.
+
+### Options Considered
+- An office that differs from the condominium only where the research supports it: a lower open-space minimum and the conditional-use limit on large commercial floor area.
+- A fuller office rule set (parking, the rear walkway the Bangkok ordinance asks of commercial buildings, taller floors): closer to a real permit check, but parts of it are not researched for this zone and would be guesses.
+- Another type such as hotel or mixed use: not asked for, and a non-goal.
+
+### User's Chosen Architecture
+The project owner chose the first option, with these two differences, each kept in `src/rules/regulations.ts` with its clause reference, and one stated gap:
+1. **Open space:** at least max(10% of plot area, 4% of floor area), replacing the 30% residential minimum. The 10% is measured against the plot area, the same base as the 30% residential minimum. Sources: Building Control Ordinance (BMA, 2001, B.E. 2544), Clause 52 (10% of plot area for non-residential buildings); Ministerial Regulation 33, Clause 6 (10% of plot area for non-residential high-rise and extra-large buildings); the 4% term is the 2013 plan, Clause 17, as for the condominium. Ministerial Regulation 55, Clause 33 measures 10% against the largest floor for buildings under 23 m; we do not use that base.
+2. **Large office floor area needs a 12 m road:** an office building counts as "commerce" under the ย.10 conditional uses, so total floor area over 5,000 m² is allowed only on a road at least 12 m wide (the wider road on a corner plot). On a narrower road both designs are capped at 5,000 m², not failed, and each capped design's notes say the road width set the cap, as the 30,000 m² tower cap does. Source: 2013 plan, Clause 17, conditional uses in ย.10 (commerce over 5,000 m²).
+3. **Rail-station exception not modelled:** the plan allows commerce over 5,000 m² on a narrower road within 500 m of a rail station. The tool does not check distance to stations and states this as a known gap.
+
+Every other rule is the condominium's: building lines, height plane, regime setbacks, the 23 m and 10,000 m² mid-rise thresholds, tower access and the 3.0 m floor height. In the engine, `EvaluateInput.buildingType` widens to `'condominium' | 'office'`, and the rule identifiers gain `'office-floor-area'`, which appears in the rules list and checklists only for an office. Messages that name the building type say "office" instead of "condo".
+
+### Explicit Trade-offs Accepted
+- Office floor counts and heights are optimistic, because real offices have taller floors than 3.0 m (S12).
+- Parking, the commercial rear walkway and any other office-only rule are not checked.
+- Adding a rule identifier widens a type that every checklist reader uses. It is additive: existing identifiers and values do not change, and the compiler points at any code that lists the identifiers exhaustively.
+- Near a rail station the tool may cap an office at 5,000 m² that the law would allow (the exception above is not modelled).
+- Capping rather than failing is the more useful answer for a developer, but it is the less strict reading; every design capped this way carries a note saying the road width set the cap, so the condition is never hidden.
+- If an office turned out not to count as "commerce", the 5,000 m² condition would not apply to it at all, and the cap would be wrong in the cautious direction.
+
+## ADR-0023: Envelope stages for the rule stepper
+
+Date: 2026-12-04
+Status: Accepted
+
+### Context
+The project owner wants the developer to see what each rule takes away: a step-through from the plot to the road building line, the setbacks, the height plane and the floor-area cap, with the 3D envelope shrinking one rule at a time. The rules engine builds these intermediate shapes internally but returns only the final envelope, and its metric plane and geometry kernel are private to it.
+
+### Options Considered
+- The engine returns an optional list of stages on each regime's envelope: geometry and the numbers each caption needs. The interface only picks a stage and writes its caption.
+- The interface calls the engine several times with rules switched off: needs a rules-off switch in the engine's input, several full computations per frame, and repeats the stage logic outside the engine.
+- The interface derives the stages from the final envelope: not possible without the metric plane and the geometry kernel.
+
+### User's Chosen Architecture
+The project owner chose the first option. `Envelope` gains an optional `stages` field. When present it holds exactly five stages in a fixed order ("Plot", "Road building line", "Setbacks", "Height plane", "Floor-area cap"), and the last stage's blocks are the envelope's own blocks, so the default step shows the same envelope as before. Each stage carries the buildable ground outline and 3D blocks after the rules so far, and the figures that SPEC Q9 asks for: ground removed in m² for the building-line and setback steps, envelope volume in m³ and front-face height for the height-plane step, and floor area removed for the floor-area-cap step (absent when the cap does not bind). The panel writes the captions. The scene type does not change: the scene builder shows the selected stage's outline and blocks in place of the final envelope, and draws the design only on the last step.
+
+### Explicit Trade-offs Accepted
+- Each computation does a little more work (about two more polygon operations and two more conversions per regime); the performance bound covers it (AC-92).
+- The field is optional, so the test fixture and any caller that ignores it keep working; a caller that wants stages must handle their absence.
+- Before the height plane there is no height limit, so the building-line and setback steps draw the ground outline as a prism up to the final envelope's height. That height is a display choice, not a legal limit; the caption speaks only of ground area.
+
+## ADR-0024: Suggested road edge from the map's road lines; width stays typed
+
+Date: 2026-12-04
+Status: Accepted
+
+### Context
+Picking the road edge is a step the developer must otherwise do by hand. The vector map tiles already loaded for the base map carry road centrelines (the `transportation` layer of the OpenMapTiles schema that OpenFreeMap serves), but no legal road width, which is why [ADR-0005](#adr-0005-road-input-by-clicking-a-plot-edge-and-typing-its-width) has the user type it.
+
+### Options Considered
+- Suggest an edge from the road lines in the tiles the map has already loaded: no new request, no new dependency, no account.
+- Ask an online OpenStreetMap query service for nearby roads: a new network dependency with rate limits and delay, for the same data.
+- Also fill the width from the road's class or lane count: rejected, the legal width is not in the data (ADR-0005, SPEC non-goals).
+
+### User's Chosen Architecture
+The project owner chose the first option, with the width still typed; ADR-0005 stands. When a plot closes with no road edge chosen, an edge whose midpoint is within 25 m of a mapped road line and whose direction is within 20° of that road's direction is pre-selected and labelled "suggested"; if several qualify, the nearest wins (AC-60). Its width box stays empty, so no results show until the developer types a width. The suggestion runs once, when the plot closes, and never replaces an edge the developer chose. The rules engine is not involved: the matching geometry is a pure function in `src/app/road-suggestion.ts`, tested in Node, and the tile query is one method of the base map in `src/basemap/basemap.ts`, which keeps the tile source and layer names private.
+
+### Explicit Trade-offs Accepted
+- Road lines are centrelines and may be missing, misplaced or not yet loaded; then nothing is suggested and the first-release prompt shows (S13).
+- Only road classes for vehicles count; a lane mapped as a service road can still be suggested, and the developer can click another edge.
+- The suggestion uses a simple flat-earth distance, accurate to well under a metre at plot scale, rather than the engine's private projection.
+
+## ADR-0025: Shareable state in the page address
+
+Date: 2026-12-04
+Status: Accepted
+
+### Context
+The project owner wants a developer to send a link that reopens the same plot, roads and building type. The tool has no backend and no storage, and that stays so (SPEC non-goals).
+
+### Options Considered
+- Keep the state in the page address after `#` (the fragment), which browsers never send to the server.
+- Short links stored by a service: needs a backend or a third-party account, and stores plot locations.
+- Keep the state in the query string (after `?`): it is sent to the host and lands in its request logs.
+- For the plot inside the fragment: decimal coordinates are readable, but exact decimals for 50 vertices can pass 2,000 characters, and rounding them shifts results by a square metre or more (AC-77 asks for the same totals). Binary 64-bit numbers in URL-safe base64 are exact and take about 1,100 characters for 50 vertices.
+
+### User's Chosen Architecture
+The project owner chose the fragment. The format is versioned (`v=1`), carries the building type, the plot as URL-safe base64 of 64-bit floating-point longitude and latitude pairs, and the road edges with their widths. The tool updates the address without a reload or new history entries, at most a few times a second while dragging and immediately before "Copy link". On opening, a link is checked in full (format, vertex count, road edges, widths, building type) and the plot is checked with the rules engine's own validation; any failure opens the empty start state with a short message (AC-80). The codec is plain code in `src/app/share-link.ts` with no dependency.
+
+### Explicit Trade-offs Accepted
+- The plot part of a link is not human-readable.
+- The format becomes a public promise: links already sent must keep opening, so a change needs a new version number while the old one still decodes.
+- Anyone with a link sees where the plot is (S14).
+
+## ADR-0026: Design A fills its floor-area limit with the widest plate that reaches it
+
+Date: 2026-12-04
+Status: Accepted
+
+Amends [ADR-0015](#adr-0015-concept-designs-are-a-wide-low-slab-and-a-slim-tower). The project owner accepted it on 2026-12-04.
+
+### Context
+Design A uses the widest plate allowed (the footprint cap or the setback outline, whichever is smaller) and stacks whole floors while the total stays under its limit. When that plate is large compared with the limit, the next floor overshoots and stacking stops early. Two results look wrong to a developer:
+- **Office on plot P1 (12 m road):** the plate is 1,496 m² and a 7th floor would pass 10,000 m², so Office Design A stops at 6 floors and 8,976 m², below the condominium's roughly 9,800 m², although the office's open-space rule is looser.
+- **Large plots:** on a 100 m × 100 m condominium plot the plate is 7,000 m² and a second floor would pass 10,000 m², so Design A is a single storey.
+
+### Options Considered
+- The widest plate that reaches the limit: when stacking stopped early, try smaller plates sized to the limit and keep the widest that fills it.
+- Always the most floors that fit: fills the limit too, but a large plot or a capped office becomes a narrow seven-storey block, losing Design A's wide, low character.
+- A part-width top floor cut back from the road, as Design B does: reaches the limit, but on large plots it still gives a very low building with a small top floor, and it adds trimming to a design meant to be simple.
+- Leave it and document it: an office showing less floor area than a condominium under looser rules reads as a fault.
+
+### User's Chosen Architecture
+The project owner chose the first option. In Design A only, when stacking stopped because the next floor would pass the limit, try smaller plates sized to the limit: for n floors from the fewest that could reach it up to 7, a plate of the limit divided by n (never under 400 m²). Take the first, so the widest, whose floors reach at least 99% of the limit. If none does, keep whichever of all the tried plates, including the original, gives the largest total, the original winning ties. Expected results: Office P1 becomes 7 floors of about 1,428 m² (about 9,996 m²); the 100 m × 100 m plot becomes 2 floors of about 5,000 m² instead of a single storey; Office P1 on an 8 m road becomes 4 floors of about 1,250 m² (about 5,000 m², before 4,488 m²); condominium P1 is unchanged at about 9,800 m², because its widest plate already fills all 7 floors.
+
+### Explicit Trade-offs Accepted
+Design A's total never goes down compared with the previous rule, because the original plate is always one of the candidates; a test checks this. Condominium results change on large plots where the old rule stopped early, so their expected values in the tests change with this decision; plot P1's expected values do not change. Design A's drawn footprint can now be smaller than its largest allowed footprint: on Office P1 the largest allowed footprint is 1,496 m² (AC-44), while the drawn plate is about 1,428 m². The search costs at most six more plate searches, usually one. The change stays inside `src/rules/designs.ts`.
+
+## ADR-0027: Cut line for the second release
+
+Date: 2026-12-04
+Status: Accepted
+
+### Context
+The second release has a fixed deadline. Its scope is the building-type switch, the rule stepper, the road-edge suggestion, presentation extras (Thai land units, example plots, the share link) and break-proofing.
+
+### Options Considered
+- Build everything and slip the date if needed.
+- Agree in advance what is cut first, so a late finish still ships a coherent release.
+
+### User's Chosen Architecture
+The project owner chose an agreed cut order. If time runs short, cut first the presentation extras (Thai land units, example plots, share link), then the road-edge suggestion, then the rule stepper. The building-type switch and break-proofing are never cut. A cut feature goes whole: its control, module and tests are left out and its acceptance criteria move to later milestones in the specification. The architecture keeps each cuttable feature additive and in its own module (optional engine fields, separate app and interface files), so cutting one does not touch the others. Work is built in the reverse of the cut order.
+
+### Explicit Trade-offs Accepted
+If the stepper is cut, the engine's optional stages are left out with it, so no unused computation ships. The order puts what a developer needs to trust the numbers ahead of convenience.
+
+## ADR-0028: three.js not pursued in the second release
+
+Date: 2026-12-04
+Status: Accepted
+
+### Context
+The project owner made a three.js renderer conditional: only if the first release shipped on schedule and a visual gap appeared that deck.gl cannot close, such as shadows or materials. The first release shipped, but no visual gap that deck.gl cannot close was identified, so the condition never held.
+
+### Options Considered
+- Port the renderer to three.js behind the existing rendering seam.
+- Keep deck.gl.
+
+### User's Chosen Architecture
+The project owner kept deck.gl and cancelled the three.js work for this release. The rendering seam stays ([ADR-0013](#adr-0013-architecture-pure-rules-engine-stepped-envelope-deckgl-behind-a-rendering-seam)), so the option remains open.
+
+### Explicit Trade-offs Accepted
+No shadows or material effects. The compatibility shim of [ADR-0020](#adr-0020-deckgl-interleaved-on-maplibre-6-through-a-compatibility-shim) remains a risk on library upgrades.

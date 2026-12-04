@@ -1,6 +1,6 @@
 # Specification
 
-What the tool does, for whom, and the acceptance criteria that define "done" for the first release (M1), with later work (M2, M3) listed briefly.
+What the tool does, for whom, and the acceptance criteria that define "done" for the first release (M1) and the second release, "Live rules and break-proofing" (M2), with later work listed briefly.
 
 Last updated: 2026-12-04. Decisions behind the calls made here are recorded in [DECISIONS.md](DECISIONS.md).
 
@@ -8,7 +8,7 @@ Last updated: 2026-12-04. Decisions behind the calls made here are recorded in [
 
 **Problem.** Before paying an architect, a property developer in Bangkok wants a fast, trustworthy answer to "what can I legally build on this plot?". Today that means reading the city plan, several ministerial regulations and a municipal ordinance, then sketching by hand. This tool does it in the browser: the developer outlines a plot on a map of the real site, says which side faces a road and how wide the road is, and immediately sees the zoning and building rules that apply, the legal building envelope in 3D following the plot's actual outline, and two concept designs that fit, each with a pass/fail checklist.
 
-**Scope.** One zone done properly: Bangkok Comprehensive Plan B.E. 2556 (2013), zone ย.10 (high-density residential), site area ย.10-7 (Sukhumvit Soi 16 to 24, Khlong Toei). One building type: residential condominium. The FAR bonus is not modelled.
+**Scope.** One zone done properly: Bangkok Comprehensive Plan B.E. 2556 (2013), zone ย.10 (high-density residential), site area ย.10-7 (Sukhumvit Soi 16 to 24, Khlong Toei). In M1, one building type: residential condominium. M2 adds a second type, office, which differs only where our research supports a different rule (section 2). The FAR bonus is not modelled.
 
 **Posture.** Prototype build order (thinnest end-to-end slice first), with a production bar on correctness: envelope geometry and floor-area maths are covered by automated tests.
 
@@ -33,6 +33,13 @@ All lengths in metres, areas in square metres measured on the ground. A = plot a
 
 Where two setbacks apply to the same edge (road building line and regime setback), the larger governs.
 
+**Office (M2).** When the building type is Office, every rule above applies unchanged except these two. The project owner confirmed how both are modelled; the legal reading of the cited clauses stays provisional until the owner confirms it (S11).
+
+| Rule | Value | Source |
+|---|---|---|
+| Open space (office) | ≥ max(0.10 × A, 0.04 × F), replacing the 0.30 × A residential minimum | Building Control Ordinance (BMA, 2001), Clause 52 and Ministerial Regulation 33, Clause 6 (non-residential 10% of plot area); 2013 plan, Clause 17 (4% term) |
+| Office floor area vs road width | F > 5,000 m² only on a road ≥ 12 m wide; on a narrower road F is capped at 5,000 m². The exception for plots within 500 m of a rail station is not modelled. | 2013 plan, Clause 17 (conditional uses in ย.10: commerce over 5,000 m²) |
+
 ## 3. User journeys
 
 ### J1. Open the tool
@@ -50,7 +57,7 @@ Where two setbacks apply to the same edge (road building line and regime setback
 1. The tool prompts "Click the plot edge that faces the road". Until an edge is chosen, no envelope or designs are shown.
 2. The developer clicks an edge; it is highlighted. They type the road width in metres.
 3. Optionally, for a corner plot, they mark a second edge and its road width. Building lines apply on both edges; the wider road governs the height plane.
-4. Building type is shown as "Condominium" and cannot be changed in M1.
+4. Building type is shown as "Condominium" and cannot be changed in M1 (M2 adds the switch, J6).
 
 ### J4. Read the results
 1. A rules panel lists each rule from section 2 with its number, the value computed for this plot, and the source.
@@ -62,6 +69,46 @@ Where two setbacks apply to the same edge (road building line and regime setback
 ### J5. Edit and see live updates
 1. The developer drags a plot vertex, picks a different road edge, or changes the road width.
 2. Rules, envelope, designs and checklists update without a page reload.
+
+### J6. Switch building type (M2)
+Starts from J4: results are shown for a condominium.
+1. The developer picks "Office" in the building-type control.
+2. Without a reload, the rules panel shows the office open-space minimum and the office floor-area condition, and the envelope, both designs and both checklists are recomputed. The plot, road edges and widths are kept.
+3. Picking "Condominium" again restores the condominium results.
+
+### J7. Step through the rules (M2)
+Starts from J4, with either design selected.
+1. The results show a rule stepper set to its last step, so the 3D view shows the final envelope, as in M1.
+2. The developer steps back to "Plot", then forward through "Road building line", "Setbacks", "Height plane" and "Floor-area cap".
+3. At each step the 3D view shows the envelope with only the rules so far applied, and a one-line caption names the rule and how much it removed.
+4. Switching between Design A and Design B keeps the current step and shows that design's regime.
+
+### J8. Get a suggested road edge and Thai land units (M2)
+Changes J2 step 2 and J3 steps 1-2.
+1. The developer closes a plot. Its area is shown in m² and in rai, ngan and square wah.
+2. If a mapped road runs close to and roughly parallel to one of the plot's edges, that edge is pre-selected as the road edge and labelled "suggested". The road-width box is empty; the developer types the width.
+3. The developer can accept the suggestion by typing a width, or click a different edge instead.
+4. If no mapped road is close, nothing is pre-selected and the M1 prompt to click the road edge is shown.
+
+### J9. Load an example plot (M2)
+Starts from J1.
+1. The developer picks one of three examples: a regular plot, an odd-shaped corner plot, or a plot on a narrow road.
+2. The example's plot, road edges and widths are loaded and results appear, without a reload. The camera frames the plot.
+3. The developer can edit the example like a drawn plot (J5).
+
+### J10. Share a link (M2)
+Starts from J4.
+1. As the developer edits, the page address keeps encoding the plot, road edges, widths and building type.
+2. The developer copies the link and sends it to a colleague.
+3. The colleague opens it and sees the same plot, roads, building type and results.
+4. If the link is damaged, the tool opens in its empty start state with a short message saying the link could not be opened.
+
+### J11. Awkward plots and unreliable conditions (M2)
+Changes J2 to J5 only in how failures behave.
+1. The developer draws a plot that crosses the zone boundary, is very long and thin, has a very sharp corner, or faces a road at an angle. Results are computed, or a plain message explains why there is no buildable area; the tool never shows an error for these shapes.
+2. A map tile fails to load after the map has appeared. The map stays usable.
+3. The computation reports an error. The road rows stay editable so the developer can correct the input.
+4. On a phone, the legend does not cover the map credits, and a tall tower is fully in view after the camera frames the results.
 
 ## 4. Acceptance criteria (M1)
 
@@ -83,7 +130,7 @@ Worked examples use plot P1: a 40 m × 50 m rectangle (A = 2,000 m²) inside ย
 - AC-09 Given a valid plot, When the user clicks one of its edges, Then that edge is highlighted as the road frontage and a road-width input appears.
 - AC-10 Given a road-width input, When the value is not a number, is ≤ 0, or is > 100, Then it is rejected with a message and the previous results are kept.
 - AC-11 Given a corner plot with two road edges of widths 8 m and 16 m, When results are computed, Then a building line is applied on each road edge for its own width, and the height plane uses the 16 m road.
-- AC-12 Given any plot, When the building-type control is shown, Then it reads "Condominium" and offers no other type.
+- AC-12 Given any plot, When the building-type control is shown, Then it reads "Condominium" and offers no other type. (M1 only; replaced in M2 by AC-40.)
 
 ### Rules (J4)
 
@@ -124,6 +171,82 @@ Worked examples use plot P1: a 40 m × 50 m rectangle (A = 2,000 m²) inside ย
 - AC-38 Given a plot of up to 50 vertices, When the full computation (rules, envelope, both designs, checklists) runs, Then it finishes in under 100 ms on a typical laptop, so dragging stays smooth.
 - AC-39 Given an edit that makes the plot invalid (AC-05, AC-06), When it happens during a drag, Then the message appears and results return as soon as the plot is valid again, without a reload.
 
+## 4b. Acceptance criteria (M2)
+
+Worked examples again use plot P1 (section 4). Where a criterion does not name a building type, it holds for both. All criteria in section 4 keep holding with Condominium selected, except AC-12, which AC-40 replaces.
+
+### Building type (J6)
+
+- AC-40 Given any plot, When the building-type control is shown, Then it offers exactly two options, "Condominium" and "Office", operable by mouse and keyboard, with "Condominium" selected when the tool opens.
+- AC-41 Given computed results, When the building type is switched in either direction, Then the rules panel, envelope, both designs and both checklists update without a page reload, and the plot vertices, road edges and road widths are unchanged.
+- AC-42 Given Office and plot P1, When open space is checked for a design with F = 4,000 m², Then the required open space is 200 m² (max(0.10 × 2,000, 0.04 × 4,000)) and the maximum footprint is 1,800 m².
+- AC-43 Given Office and plot P1, When open space is checked for a design with F = 16,000 m², Then the required open space is 640 m² (the 4% term governs) and the rules panel shows the open-space rule as "max(10% of plot, 4% of floor area)" with its source.
+- AC-44 Given plot P1 on a 12 m road, When the type is switched from Condominium to Office, Then Design A's largest allowed footprint rises from 1,400 m² (30% open space) to 1,496 m² (now limited by the 3 m setbacks, not by open space), Design A's total floor area stays below 10,000 m², and Design B's total stays 16,000 m².
+- AC-45 Given Office and a plot whose road (the wider road, for a corner plot) is narrower than 12 m, When a design would exceed 5,000 m², Then its total floor area is capped at 5,000 m² and its checklist notes that the road width set the cap (P1 on an 8 m road: Design A ≤ 5,000 m²).
+- AC-46 Given Office and a road at least 12 m wide, When results are computed, Then no 5,000 m² cap is applied and the office floor-area line in the checklist passes.
+- AC-47 Given Condominium, When results are computed, Then the rules panel and checklists show no office floor-area line and the open-space minimum is 30% of the plot, with every value in AC-13 to AC-36 unchanged.
+- AC-48 Given Office, When any message or label names the building type (for example the minimum-floor message "Too small for a condo floor (400 m² minimum)"), Then it names an office instead of a condo.
+
+### Rule stepper (J7)
+
+- AC-49 Given computed results, When the stepper is shown, Then it has five steps in this order: "Plot", "Road building line", "Setbacks", "Height plane", "Floor-area cap", each reachable by mouse and keyboard, and "Floor-area cap" is selected by default.
+- AC-50 Given the stepper on its default step, When the 3D view is compared with the view when the stepper is not used, Then the envelope shown is the same final envelope.
+- AC-51 Given plot P1 on a 12 m road, When the "Plot" step is selected, Then the 3D view shows the plot outline with no envelope above it and the caption states the plot area, 2,000 m².
+- AC-52 Given plot P1 on a 12 m road, When the "Road building line" step is selected, Then the caption reads that the road building line removes 48 m² of buildable ground (1.2 m × 40 m), and the 3D view shows the plot without that strip.
+- AC-53 Given plot P1 on a 12 m road, When the "Setbacks" step is selected, Then the caption states 888 m² removed for Design B (1,952 to 1,064 m²) or 456 m² removed for Design A (1,952 to 1,496 m²), matching the selected design.
+- AC-54 Given plot P1 on a 12 m road, When the "Height plane" step is selected, Then the 3D view shows the envelope topped by the height plane (and, for Design A, the 23 m mid-rise cap), and the caption states, in one plain line, what the height plane is (each point of the building at most twice as high as its distance to the far side of the road), then the height at the front face (36 m for Design B) and the envelope volume in m³.
+- AC-55 Given any valid plot and road, When the "Floor-area cap" step is selected, Then the caption states the floor area removed in m², equal to the floor area the height-plane envelope could hold in 3.0 m floors minus the design's maximum allowed floor area, or states "not binding" when that difference is zero or less.
+- AC-56 Given the stepper on any step, When the user switches between Design A and Design B, Then the same step stays selected and the 3D view and caption show that design's regime.
+- AC-57 Given the stepper on any step, When the plot, a road edge, a road width or the building type changes, Then the selected step is kept and the 3D view and caption recompute without a reload.
+- AC-58 Given a plot whose setbacks leave no buildable area for the selected design, When the "Height plane" or "Floor-area cap" step is selected, Then the caption says "No buildable area" and no error is shown.
+- AC-59 Given no valid plot or no road edge with a width, When results are not shown (AC-05, AC-06, AC-08), Then the stepper is not shown.
+
+### Road-edge suggestion and Thai land units (J8)
+
+- AC-60 Given a plot that closes with an edge whose midpoint is within 25 m of a mapped road line and whose direction is within 20° of that road's direction, When the plot closes, Then that edge is pre-selected as the road edge, highlighted and labelled "suggested", and if several edges qualify, the one with the nearest midpoint is chosen.
+- AC-61 Given a suggested road edge, When it is shown, Then the road-width box is empty, the prompt asks for the road width, and no envelope or designs are shown until a width is typed (as AC-08).
+- AC-62 Given a suggested road edge, When the user clicks a different edge, Then that edge becomes the road edge, the "suggested" label disappears, and the user can also remove the suggested edge.
+- AC-63 Given a closed plot with no edge meeting the AC-60 thresholds, or with road lines not yet loaded, When the plot closes, Then no edge is pre-selected and the M1 prompt "Click the plot edge that faces the road." is shown.
+- AC-64 Given any road edge, suggested or chosen, When the road-width box is shown, Then it is never filled from map data.
+- AC-65 Given a suggested or chosen road edge, When a plot vertex is later dragged, Then no new suggestion replaces the user's road edges.
+- AC-66 Given plot P1, When its area is shown, Then it reads "2,000 m²" together with "1 rai 1 ngan 0 sq wah".
+- AC-67 Given a plot of 1,000 m², When its area is shown, Then the Thai units read "0 rai 2 ngan 50 sq wah".
+- AC-68 Given a plot of 1,999.6 m², When its Thai units are shown, Then they read "1 rai 1 ngan 0 sq wah": the area is first rounded to whole square wah (1 sq wah = 4 m²), then split (1 ngan = 100 sq wah = 400 m², 1 rai = 4 ngan = 1,600 m²), so "100 sq wah" or "4 ngan" never appears.
+- AC-69 Given a plot being edited, When a vertex is dragged, Then the Thai units update live together with the m² figure.
+
+### Example plots (J9)
+
+- AC-70 Given the tool has loaded, When the examples control is shown, Then it offers three examples: "Regular plot", "Corner plot" and "Narrow road".
+- AC-71 Given any plot state, When an example is chosen, Then it replaces the current plot, road edges and widths without a page reload, keeps the selected building type, frames the camera on the plot, and lies wholly inside ย.10-7 (no outside-zone warning).
+- AC-72 Given "Regular plot" is chosen, When results are computed, Then the plot is a rectangle with one road edge at least 12 m long on a road at least 12 m wide, and both designs are generated.
+- AC-73 Given "Corner plot" is chosen, When results are computed, Then the plot has at least five vertices and at least one corner that is not a right angle, has two road edges with different widths, and a building line is applied on each (as AC-11).
+- AC-74 Given "Narrow road" is chosen, When results are computed, Then the road is narrower than 10 m, Design B fails its access line with the reason shown, and Design A is generated and checked (as AC-34).
+- AC-75 Given a loaded example, When the user drags a vertex, changes a road edge or edits a width, Then it behaves exactly as a drawn plot (AC-37).
+- AC-93 Given each of the three examples, When it is loaded on the map, Then no mapped road line crosses or lies inside the plot, no mapped building overlaps it by more than 1 m², and each of its road edges faces a mapped street (edge midpoint within 25 m and direction within 20° of a road line, as AC-60).
+
+### Shareable link (J10)
+
+- AC-76 Given a closed plot, When the plot, a road edge, a road width or the building type changes, Then the page address is updated without a reload and without adding a browser history entry per change, and it encodes the plot vertices, road edges, road widths and building type.
+- AC-77 Given a link copied from a tool showing results, When it is opened in a new private window, Then the same plot (same vertex count, area within 1 m²), road edges, road widths and building type are restored, and both designs show the same total floor areas as in the original.
+- AC-78 Given computed results, When the user activates "Copy link", Then the current address is copied to the clipboard and a short confirmation, "Link copied", is shown.
+- AC-79 Given a plot of 50 vertices with two road edges, When its link is built, Then the address is at most 2,000 characters long.
+- AC-80 Given a link that cannot be decoded, or decodes to fewer than 3 vertices, a self-intersecting plot, a plot under 100 m², a road edge that is not an edge of the plot, a road width outside 0 < w ≤ 100, or an unknown building type, When it is opened, Then the tool shows its empty start state with the message "This link could not be opened. Draw a plot to start." and no uncaught error.
+- AC-81 Given a link to a plot partly outside ย.10-7, When it is opened, Then the plot is restored with the outside-zone warning (AC-07) and results.
+
+### Break-proofing (J11)
+
+- AC-82 Given a plot that crosses the ย.10-7 outline, When it is drawn or a vertex is dragged across the outline, Then the outside-zone warning appears or disappears live, results are computed for the whole plot, and the envelope is not clipped to the zone.
+- AC-83 Given a 5 m × 400 m plot with a 5 m side on the road, When results are computed, Then both designs show "No buildable area" and no error is shown.
+- AC-84 Given a 14 m × 150 m plot with a 14 m side on a 12 m road, When results are computed, Then Design A is generated, Design B shows the minimum-floor message (AC-48), and no error is shown.
+- AC-85 Given a triangular plot with a 5° interior angle, and a plot with a 1° spike, When results are computed, Then no error is shown, and every point of each envelope footprint lies inside the plot and at least its regime setback (within 0.01 m) from every plot edge.
+- AC-86 Given a road edge at 30° or more to the nearest mapped road, or a corner plot whose two road edges meet at 60° or 120°, When results are computed, Then they are computed from the chosen edges as stated in S4 and S5 and no error is shown.
+- AC-87 Given the map has finished its first load, When a single tile request then fails (network error or HTTP error status), Then no full-screen map error is shown and the map stays interactive; the full-screen error is shown only when the map style or first load fails.
+- AC-88 Given the computation reports an error for the current input, When the error message is shown, Then each road row's width box and remove control stay enabled and editable, and a valid edit brings results back without a reload.
+- AC-89 Given a Design B tower at least 150 m tall, When the camera frames the results, Then the whole tower, including its top, is inside the map viewport at 1280 × 800 and at 390 × 844 pixels.
+- AC-90 Given a viewport 480 pixels wide or narrower (checked at 360 × 640 and 390 × 844), When the legend is shown, Then its box does not overlap the map credits (attribution) box.
+- AC-91 Given a browser where the media query `(any-pointer: fine)` or `(any-pointer: coarse)` matches, When the tool loads, Then "Drawing needs a mouse or touch screen." is not shown; it is shown only when `(any-pointer: none)` matches.
+- AC-92 Given the plots in AC-83 to AC-85 and a 50-vertex plot, for both building types and with the stepper stages computed, When the full computation runs, Then it meets the AC-38 bound of under 100 ms.
+
 ## 5. Assumptions and simplifications
 
 These are deliberate calls, visible in the tool where relevant. Reasons are in [DECISIONS.md](DECISIONS.md).
@@ -138,29 +261,31 @@ These are deliberate calls, visible in the tool where relevant. Reasons are in [
 - S8. The 4% open-space ratio is applied to both designs (for Design A it never governs in practice, but the check is shown).
 - S9. Regulation numbers come from the 2008 English translation of the ministerial regulations, with core values checked as unchanged in later amendments.
 - S10. The designs are massing studies (extruded floor plates), not architectural plans.
+- S11. The project owner confirmed how the office rules in section 2 are modelled: the 10% open-space minimum is applied to the plot area, the same base the 30% residential minimum uses; an office is treated as "commerce" for the 5,000 m² floor-area condition; and above 5,000 m² on a road under 12 m the floor area is capped and explained, not failed. The legal reading of the cited clauses stays provisional until the owner confirms it. The rail-station exception is not modelled and is a known gap: near a station the tool may cap an office the law would allow.
+- S12. Office designs use the same 3.0 m floor-to-floor height as condominiums (S7). Real offices are usually taller per floor, so office floor counts and heights are optimistic.
+- S13. The suggested road edge (AC-60) comes from road lines in the map tiles, which are road centrelines and may be missing or misplaced. It is a convenience, not a legal determination; the user confirms it by typing the width.
+- S14. A shared link contains the plot's coordinates in plain form. Anyone who has the link can see where the plot is.
 
 ## 6. Later milestones
 
-**M2: Core flows** (after the first release)
-- Show plot area in rai and square wah as well as m².
+Not scheduled; listed so the scope above stays honest.
 - Parking, unit-mix and saleable-area estimates per design.
 - Import a plot outline from a file or coordinates; undo and redo for edits.
-- More edge cases: plots straddling the zone boundary, very long thin plots, roads not parallel to the edge.
-
-**M3: Polish and edge cases** (if time allows)
-- Shareable URL that encodes the plot and road.
 - Printable one-page feasibility summary.
 - Sun-path and shadow preview.
+- Rail-station exception for the office floor-area condition (S11).
 
 ## 7. Non-goals
 
-- Zones other than ย.10-7, and building types other than condominium.
+- Zones other than ย.10-7.
+- Building types other than condominium and office (for example hotel, retail, mixed use).
 - The FAR bonus (up to +20%).
 - The 2026 draft revision of the Comprehensive Plan.
-- Thai-language interface.
+- Thai-language interface (Thai land units are shown, AC-66, but the interface stays in English).
 - Cost or revenue estimates.
 - CAD or DWG export.
-- User accounts, saving or sharing plots.
+- User accounts or saving plots on a server. Sharing is by link only (AC-76).
+- Filling in the road width from map data (the legal width is not in the map data; ADR-0005).
 
 ## 8. Open questions
 
@@ -170,3 +295,10 @@ These are deliberate calls, visible in the tool where relevant. Reasons are in [
 - Q4. Minimum plot size for rejection. **Assumed:** 100 m² (AC-06); smaller plots cannot host a condominium in any case.
 - Q5. Road width bounds. **Assumed:** 0 < w ≤ 100 m (AC-10).
 - Q6. Performance target. **Assumed:** under 100 ms per recomputation for up to 50 vertices (AC-38), measured in an automated test of the computation alone, excluding map rendering.
+- Q7. Are the office rules right? **Assumed:** open space ≥ max(10% of plot, 4% of floor area), and office counts as "commerce" under the ย.10 conditional uses, so over 5,000 m² needs a road ≥ 12 m (S11). **Decided by the project owner (2026-12-04)** as modelled here; the legal reading of the clauses stays provisional until the owner confirms it.
+- Q8. On a road narrower than 12 m, should an office over 5,000 m² be capped or fail? **Decided by the project owner (2026-12-04):** capped at 5,000 m² and explained (AC-45), matching how the tower cap is handled (Q1).
+- Q9. What does the stepper count as "removed"? **Assumed:** buildable ground in m² for the building-line and setback steps, the resulting envelope volume in m³ (with the front-face height) for the height-plane step, because nothing is removed before a height limit exists, and floor area in m² for the floor-area-cap step (AC-51 to AC-55).
+- Q10. How close and how parallel must a mapped road be to suggest an edge? **Assumed:** edge midpoint within 25 m of the road line and direction within 20° (AC-60). The 25 m allows for road centrelines lying up to half a wide road's width from the plot edge.
+- Q11. How are Thai land units rounded? **Assumed:** to whole square wah before splitting into rai and ngan (AC-68).
+- Q12. Should a link to an invalid plot open the plot with the usual rejection message, or fall back? **Assumed:** fall back to the empty start state (AC-80); a link is only shared from a valid state, so an invalid one is damaged.
+- Q13. Is a "Copy link" control wanted, or only the address bar? **Assumed:** a "Copy link" control (AC-78), because copying from the address bar is easy to miss.
