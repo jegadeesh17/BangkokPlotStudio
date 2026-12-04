@@ -43,7 +43,7 @@ Deployment protection must be off for production, or visitors see a Vercel sign-
 ## Confirm the URL loads
 
 1. Open the production URL in a private (incognito) window, signed out of Vercel and GitHub.
-2. Expected: a full-screen map of Sukhumvit Soi 16-24 in Bangkok, a title card at the top left, grey 3D buildings at zoom 16 with a 60 degree tilt, a navigation control at the top right and the map attribution at the bottom right.
+2. Expected: a map of Sukhumvit Soi 16-24 in Bangkok on the left and a side panel on the right headed "Bangkok Plot Studio" (on a phone-width screen the panel sits below the map), grey 3D buildings at zoom 16 with a 60 degree tilt, a navigation control at the top right of the map and the map attribution at the bottom right.
 3. From a terminal, `curl -I https://<your-url>` should return `HTTP/2 200`. A `401` means deployment protection is still on.
 
 ## Roll back
