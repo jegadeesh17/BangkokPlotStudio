@@ -225,6 +225,13 @@ p {
   color: var(--warn);
 }
 
+.callout.error {
+  background: var(--fail-bg);
+  border-color: var(--fail);
+  color: var(--fail);
+  font-weight: var(--weight-medium);
+}
+
 .callout.notice {
   background: var(--info-bg);
   border-color: var(--focus);
@@ -435,6 +442,7 @@ summary:focus-visible {
 .check-head,
 .design-head {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: baseline;
   gap: var(--space-3);
@@ -442,6 +450,13 @@ summary:focus-visible {
 
 .rule-name {
   font-weight: var(--weight-medium);
+}
+
+/* Shown in place of a figure that needs a road width first. */
+.rule-pending {
+  font-size: var(--text-sm);
+  color: var(--ink-soft);
+  text-align: right;
 }
 
 .rule-limit,
@@ -468,10 +483,40 @@ summary:focus-visible {
   justify-self: stretch;
 }
 
-.seg[aria-pressed='true'] {
+.seg[aria-selected='true'] {
   color: var(--accent-ink);
   background: var(--accent);
   border-color: var(--accent);
+}
+
+/* One sentence per design under the tabs, so both outcomes are visible whichever card is open. */
+.verdicts {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.verdict {
+  font-size: var(--text-sm);
+  line-height: var(--leading-body);
+}
+
+.verdict strong {
+  font-weight: var(--weight-medium);
+}
+
+.verdict.fail {
+  color: var(--fail);
+}
+
+.verdict.pass {
+  color: var(--pass);
+}
+
+.verdict:not(.is-shown) strong {
+  font-weight: var(--weight-regular);
 }
 
 .design {
@@ -481,11 +526,6 @@ summary:focus-visible {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-}
-
-.design.is-shown {
-  border-color: var(--accent);
-  box-shadow: var(--shadow);
 }
 
 .badge {
@@ -563,6 +603,33 @@ summary:focus-visible {
   white-space: nowrap;
 }
 
+/* Notice on the map while it loads, or when it could not */
+.map-status {
+  position: absolute;
+  top: var(--space-3);
+  left: 50%;
+  z-index: 2;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: var(--space-2) var(--space-4);
+  max-width: calc(100% - var(--space-6) * 2);
+  background: var(--surface);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+.map-status.failed {
+  display: grid;
+  gap: var(--space-3);
+  justify-items: start;
+  width: 22rem;
+  padding: var(--space-4);
+  border: 1px solid var(--fail);
+  font-weight: var(--weight-regular);
+}
+
 /* Legend over the map */
 .legend {
   position: absolute;
@@ -580,6 +647,45 @@ summary:focus-visible {
   margin-bottom: var(--space-1);
   font-size: var(--text-sm);
   color: var(--ink-soft);
+}
+
+/* Only a phone needs the button; wider screens show the list all the time. */
+.legend-toggle {
+  display: none;
+  min-height: 2.75rem;
+  padding: 0 var(--space-3);
+  font: inherit;
+  font-weight: var(--weight-medium);
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.legend-toggle:hover {
+  background: var(--surface-sunk);
+}
+
+.legend-toggle:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* A drawn chevron: points up while the legend is closed (it opens upward), down while open. */
+.legend-toggle::after {
+  content: '';
+  width: 0.4rem;
+  height: 0.4rem;
+  margin: 0 0 -0.15rem var(--space-2);
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-135deg);
+}
+
+.legend-toggle[aria-expanded='true']::after {
+  margin-bottom: 0.15rem;
+  transform: rotate(45deg);
 }
 
 .legend ul {
@@ -650,6 +756,27 @@ summary:focus-visible {
   .legend ul {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0 var(--space-3);
+  }
+}
+
+@media (max-width: 37.5rem) {
+  .legend {
+    right: auto;
+    padding: 0;
+  }
+  .legend.is-open {
+    right: var(--space-2);
+    padding: var(--space-1) var(--space-2) var(--space-2);
+  }
+  .legend-toggle {
+    display: inline-flex;
+    align-items: center;
+  }
+  .legend.is-open .legend-toggle {
+    padding-left: var(--space-1);
+  }
+  .legend:not(.is-open) ul {
+    display: none;
   }
 }
 

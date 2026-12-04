@@ -3,13 +3,17 @@ import type { Map as MaplibreMap } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import './style.css';
+import { frameTarget } from './app/camera';
 import { createScheduler } from './app/scheduler';
+import type { Frame } from './app/scheduler';
 import { buildScene } from './app/scene';
 import { createStore } from './app/store';
 import type { AppAction } from './app/store';
 import { createBasemap } from './basemap/basemap';
 import { bindPointer } from './editor/bind-pointer';
 import { DeckSceneRenderer } from './render/deck-renderer';
+import { initLegend } from './ui/legend';
+import { createMapStatus } from './ui/map-status';
 import { createPanel } from './ui/panel';
 
 // Bundled MapLibre cannot locate its worker by itself, so point it at the worker file Vite emits.
@@ -28,16 +32,50 @@ if (!panelRoot) throw new Error('index.html is missing the #panel element');
 const basemap = createBasemap('map');
 const renderer = new DeckSceneRenderer(basemap.map);
 const store = createStore();
-const panel = createPanel(panelRoot, store.dispatch);
+
+// Ease the camera to the plot, tilted to 55 degrees and far enough out to show its tallest design. The bearing stays as the user left it.
+const CAMERA_EASE_MS = 900;
+let latestFrame: Frame | null = null;
+function frameCameraOnPlot(frame: Frame): void {
+  const { vertices } = frame.state.editor;
+  if (vertices.length < 3) return;
+  const result = frame.result;
+  const tallestM = result?.status === 'ok' ? Math.max(result.regimes.A.design.heightM, result.regimes.B.design.heightM) : 0;
+  const container = basemap.map.getContainer();
+  const target = frameTarget(vertices, tallestM, { width: container.clientWidth, height: container.clientHeight });
+  basemap.map.easeTo({ center: [target.center[0], target.center[1]], zoom: target.zoom, pitch: target.pitch, offset: [0, target.offsetY], duration: CAMERA_EASE_MS });
+}
+
+const panel = createPanel(panelRoot, store.dispatch, {
+  onRecentre: () => {
+    if (latestFrame) frameCameraOnPlot(latestFrame);
+  },
+});
+
+const mapArea = document.querySelector<HTMLElement>('.map-area');
+const legend = document.querySelector<HTMLElement>('.legend');
+if (!mapArea || !legend) throw new Error('index.html is missing the map area or the legend');
+initLegend(legend);
+const mapStatus = createMapStatus(mapArea, () => basemap.retry());
+basemap.onStatus((status) => mapStatus.set(status));
+mapStatus.set(basemap.status());
 
 let buildingsFaded = false;
+let wasClosed = false;
+let hadWidth = false;
 let maskedRing: unknown = null;
 const scheduler = createScheduler({
   store,
   onFrame: (frame) => {
+    latestFrame = frame;
     renderer.render(buildScene(frame.state, frame.result));
     panel.render(frame);
-    const { closed, vertices } = frame.state.editor;
+    const { closed, vertices, roads } = frame.state.editor;
+    // Frame the plot when it closes, and again when its road width is first accepted, because the tallest design only exists then.
+    const hasWidth = closed && roads.some((r) => r.widthM !== null);
+    if ((closed && !wasClosed) || (hasWidth && !hadWidth && frame.result?.status === 'ok')) frameCameraOnPlot(frame);
+    wasClosed = closed;
+    hadWidth = hasWidth;
     // The ring's identity changes on every vertex move, so a drag re-cuts the buildings; hover and design switches do not.
     const ring = closed ? vertices : null;
     if (ring !== maskedRing) {
@@ -51,7 +89,8 @@ const scheduler = createScheduler({
   },
 });
 
-bindPointer(basemap.map, renderer, store);
+// Drawing waits for the style: a click before it loads would draw a corner the user cannot see against the map.
+bindPointer(basemap.map, renderer, store, () => basemap.isStyleReady());
 scheduler.flush();
 
 if (new URLSearchParams(window.location.search).has('test')) {

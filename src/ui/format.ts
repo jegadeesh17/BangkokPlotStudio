@@ -7,16 +7,22 @@ const INTEGER = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 const ONE_DECIMAL = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
 const TWO_DECIMALS = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 
+/** Formats a number but never prints a negative zero ("-0" or "−0"): a value that rounds to nothing is plain 0. */
+function num(format: Intl.NumberFormat, value: number): string {
+  const text = format.format(value);
+  return /^[-−]0(?:\.0*)?$/.test(text) ? text.slice(1) : text;
+}
+
 export function formatArea(m2: number): string {
-  return `${INTEGER.format(m2)}${NBSP}m²`;
+  return `${num(INTEGER, m2)}${NBSP}m²`;
 }
 
 export function formatMetres(m: number): string {
-  return `${TWO_DECIMALS.format(m)}${NBSP}m`;
+  return `${num(TWO_DECIMALS, m)}${NBSP}m`;
 }
 
 export function formatLength(m: number): string {
-  return `${ONE_DECIMAL.format(m)}${NBSP}m`;
+  return `${num(ONE_DECIMAL, m)}${NBSP}m`;
 }
 
 /** A value with its unit; null means the value depends on something the user has not entered yet. */
@@ -28,9 +34,9 @@ export function formatValue(value: number | null, unit: Unit): string {
     case 'm2':
       return formatArea(value);
     case 'percent':
-      return `${TWO_DECIMALS.format(value)}%`;
+      return `${num(TWO_DECIMALS, value)}%`;
     case 'ratio':
-      return `${TWO_DECIMALS.format(value)}${NBSP}:${NBSP}1`;
+      return `${num(TWO_DECIMALS, value)}${NBSP}:${NBSP}1`;
   }
 }
 

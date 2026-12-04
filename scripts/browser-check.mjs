@@ -2,7 +2,7 @@
 // Starts `vite preview`, opens /?test, draws plot P1 with a 12 m road through the test hook, checks the panel and the console,
 // then draws a second plot with real mouse clicks to exercise picking. Needs Google Chrome installed; no browser download.
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,10 +12,30 @@ const PORT = 4180;
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const BASE = `http://localhost:${PORT}/`;
 const SHOT = process.env.SCREENSHOT_PATH ?? join(tmpdir(), 'plot-studio.png');
-const SHOT_HINT = join(tmpdir(), 'plot-studio-closing-hint.png');
-const SHOT_MOBILE = join(tmpdir(), 'plot-studio-mobile.png');
+const SHOT_DIR = process.env.SHOT_DIR ?? tmpdir();
+const SHOT_HINT = join(SHOT_DIR, 'plot-studio-closing-hint.png');
+const SHOT_MOBILE = join(SHOT_DIR, 'plot-studio-mobile.png');
+const SHOT_START = join(SHOT_DIR, 'plot-studio-start.png');
+const SHOT_DESIGN_B = join(SHOT_DIR, 'plot-studio-design-b.png');
+// Plot P1 is centred here, a spot inside the zone that has real buildings under it.
 const CENTRE = [100.5635, 13.7295];
-const LOAD_TIMEOUT_MS = 60_000;
+// The map opens on the centroid of the ย.10-7 outline, read from the same file the app draws it from.
+const ZONE = JSON.parse(readFileSync(join(ROOT, 'src', 'rules', 'data', 'zone-y10-7.geo.json'), 'utf8')).geometry.coordinates[0].slice(0, -1);
+const START_CENTRE = (() => {
+  const [ox, oy] = ZONE[0];
+  let twiceArea = 0;
+  let cx = 0;
+  let cy = 0;
+  ZONE.forEach(([x0, y0], i) => {
+    const [x1, y1] = ZONE[(i + 1) % ZONE.length];
+    const cross = (x0 - ox) * (y1 - oy) - (x1 - ox) * (y0 - oy);
+    twiceArea += cross;
+    cx += (x0 - ox + (x1 - ox)) * cross;
+    cy += (y0 - oy + (y1 - oy)) * cross;
+  });
+  return [ox + cx / (3 * twiceArea), oy + cy / (3 * twiceArea)];
+})();
+const LOAD_TIMEOUT_MS = 120_000; // the live tile server is sometimes slow; the whole zone at the start view needs more tiles than a close-up
 
 const failures = [];
 const consoleErrors = [];
@@ -65,8 +85,32 @@ async function startPreview() {
   return server;
 }
 
+// Chrome's own network stack is intermittently very slow against the live tile server on some connections (a single tile body
+// can take 10 to 20 seconds), which leaves the map "loading" for minutes. Fetching the tiles from Node instead is as fast as
+// curl, and keeping the answers for the whole run means the later pages in this check do not download the zone again.
+// The responses are the server's own, unchanged, so the app is still exercised against the real OpenFreeMap tiles.
+const tileCache = new Map();
+async function serveFromNode(route) {
+  const url = route.request().url();
+  let entry = tileCache.get(url);
+  if (!entry) {
+    try {
+      const response = await route.fetch({ timeout: 60_000 });
+      const { 'content-encoding': _encoding, 'content-length': _length, ...headers } = response.headers();
+      entry = { status: response.status(), headers, body: await response.body() };
+    } catch {
+      await route.continue();
+      return;
+    }
+    if (entry.status === 200) tileCache.set(url, entry);
+  }
+  await route.fulfill(entry);
+}
+
 async function openApp(browser, viewport) {
-  const page = await browser.newPage({ viewport });
+  const context = await browser.newContext({ viewport });
+  await context.route(/^https:\/\/tiles\.openfreemap\.org\//, serveFromNode);
+  const page = await context.newPage();
   page.on('console', (m) => {
     if (m.type() === 'error') consoleErrors.push(`${m.text()} ${m.location().url ?? ''}`);
   });
@@ -186,6 +230,30 @@ const camera = (page) =>
     return { lng: c.lng, lat: c.lat, zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch() };
   });
 
+// The camera eases to the plot when it closes and when its road is accepted. Wait until it has stopped moving, so that
+// screen positions read afterwards are the ones the user sees. The pause lets an ease that has just been asked for begin.
+const cameraSettled = async (page) => {
+  await page.waitForTimeout(250);
+  let calm = 0;
+  for (let i = 0; i < 150 && calm < 3; i++) {
+    const moving = await page.evaluate(() => window.__plotStudio.map.isMoving());
+    calm = moving ? 0 : calm + 1;
+    await page.waitForTimeout(100);
+  }
+  if (calm < 3) throw new Error('the camera did not stop moving');
+};
+
+// How many of the zone's outline points are inside the map view.
+const zonePointsInView = (page) =>
+  page.evaluate((zone) => {
+    const { map } = window.__plotStudio;
+    const { clientWidth: w, clientHeight: h } = map.getContainer();
+    return zone.filter((p) => {
+      const q = map.project(p);
+      return q.x >= 0 && q.x <= w && q.y >= 0 && q.y <= h;
+    }).length;
+  }, ZONE);
+
 // Panel states the map check does not reach: each one is a different message or card the user can see (AC-05 to AC-07,
 // AC-11, AC-21, AC-25, AC-31, AC-32). Runs in its own page so the earlier plot state does not carry over.
 async function checkPanelStates(browser) {
@@ -272,8 +340,60 @@ async function checkPanelStates(browser) {
   await roadOn(0, 12);
   await waitForPanel('No buildable area');
   check(/No buildable area/.test(await panelText(page)), 'an unbuildable regime shows "No buildable area" (AC-25)');
+  check((await count('.design .callout.warning')) >= 1, 'the unbuildable design card carries the same notice (AC-25)');
+
+  // A failing design says why in one line under the tabs: a 6 m road is too narrow for the tower.
+  await clear();
+  await drawAndClose(P1);
+  await roadOn(0, 6);
+  await waitForPanel('Design B fails');
+  text = await panelText(page);
+  check(/Design B fails: the road is 6\s*m wide; a tower needs at least 10\s*m/.test(text), 'a narrow road gives the verdict "Design B fails: the road is 6 m wide; a tower needs at least 10 m"');
+
+  // A plot too small for any 400 m2 floor says so in the verdict and on the card (both designs on 20 m by 20 m).
+  await clear();
+  await drawAndClose(metresLngLatRing([[-10, -10], [10, -10], [10, 10], [-10, 10]]));
+  await roadOn(0, 12);
+  await waitForPanel('Too small for a condo floor');
+  text = await panelText(page);
+  check(/Design A: Too small for a condo floor \(400\s*m² minimum\)/.test(text), 'a tiny plot shows "Too small for a condo floor (400 m² minimum)" in the verdict');
+  check(/Too small for a condo floor/.test(await page.locator('#design-panel-A').innerText()), 'the selected design card shows the too-small notice');
+  // Only Design B is too small on 30 m by 30 m; A passes.
+  await clear();
+  await drawAndClose(metresLngLatRing([[-15, -15], [15, -15], [15, 15], [-15, 15]]));
+  await roadOn(0, 12);
+  await waitForPanel('Design A passes every check');
+  await page.click('[data-action="show-B"]');
+  await page.waitForFunction(() => document.querySelector('#design-panel-B')?.hidden === false, null, { timeout: 5_000 });
+  check(/Design B: Too small for a condo floor/.test(await panelText(page)) && /Too small for a condo floor/.test(await page.locator('#design-panel-B').innerText()), 'on 30 m by 30 m only Design B is too small, and its card says so');
 
   await page.context().close();
+}
+
+// The map failing to load shows a notice with Retry, drawing is held back, and Retry brings the map up. Its own page and
+// context, without the console collector: the blocked requests are meant to fail.
+async function checkMapFailure(browser) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  await context.route(/openfreemap\.org/, (route) => route.abort());
+  await page.goto(`${BASE}?test`);
+  await page.waitForFunction(() => window.__plotStudio, null, { timeout: 30_000 });
+  await page.waitForSelector('.map-status.failed', { state: 'visible', timeout: 30_000 });
+  check(/could not be loaded/.test(await page.locator('.map-status.failed').innerText()), 'a failed style shows "The map could not be loaded" with a Retry button');
+  check((await page.locator('.map-status.loading').isVisible()) === false, 'the loading notice is gone once loading has failed');
+  const box = await page.locator('#map').boundingBox();
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await page.waitForTimeout(300);
+  check((await panelText(page)).includes('Draw your plot'), 'clicking the map does not start a plot before the style has loaded');
+  await context.unroute(/openfreemap\.org/);
+  await context.route(/^https:\/\/tiles\.openfreemap\.org\//, serveFromNode);
+  await page.click('.map-status.failed button');
+  await page.waitForSelector('.map-status', { state: 'hidden', timeout: 60_000 });
+  check(true, 'Retry loads the map and clears the notice');
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await page.waitForFunction(() => document.querySelector('#panel')?.innerText.includes('Drawing the plot'), null, { timeout: 10_000 });
+  check(true, 'drawing works once the map has loaded');
+  await context.close();
 }
 
 // Metres from the map centre to longitude and latitude, for plots drawn through the test hook.
@@ -285,8 +405,11 @@ async function main() {
   try {
     const page = await openApp(browser, { width: 1440, height: 900 });
     check(true, 'map loaded');
+    // The "Loading map…" notice goes away once the map is idle, and no failure notice is up.
+    await page.waitForSelector('.map-status.loading', { state: 'hidden', timeout: 30_000 });
+    check((await page.locator('.map-status.failed').isVisible()) === false, 'no map failure notice once the map has loaded');
     check((await panelText(page)).includes('Draw your plot'), 'panel prompts to draw a plot before anything is drawn');
-    check((await page.locator('.legend').innerText()).includes('approximate'), 'legend labels the zone outline as approximate');
+    check((await page.locator('.legend').innerText()).includes('Zone ย.10-7 (approx.)'), 'legend labels the zone outline as approximate');
     check(/Condominium/.test(await panelText(page)), 'building type reads Condominium');
 
     // AC-01: the app loads on its own origin with no sign-in form and no access refusal from the app or its tiles.
@@ -295,7 +418,11 @@ async function main() {
 
     // AC-02: the map opens at the configured centre inside the zone, on OpenFreeMap tiles, with 3D building extrusions.
     const opening = await camera(page);
-    check(Math.abs(opening.lng - CENTRE[0]) < 1e-6 && Math.abs(opening.lat - CENTRE[1]) < 1e-6, 'the map opens at the zone centre setting (AC-02)');
+    check(Math.abs(opening.lng - START_CENTRE[0]) < 1e-5 && Math.abs(opening.lat - START_CENTRE[1]) < 1e-5, 'the map opens on the centroid of the ย.10-7 outline (AC-02)');
+    const inView = await zonePointsInView(page);
+    check(inView === ZONE.length, `the whole zone outline is in view at the start (${inView} of ${ZONE.length} points) (AC-02)`);
+    await page.screenshot({ path: SHOT_START });
+    console.log(`screenshot: ${SHOT_START}`);
     const sourceUrls = await page.evaluate(() => Object.values(window.__plotStudio.map.getStyle().sources).map((s) => s.url ?? ''));
     check(sourceUrls.some((u) => u.includes('openfreemap.org')), 'the basemap uses OpenFreeMap tiles (AC-02)');
     const buildingType = await page.evaluate(() => window.__plotStudio.map.getLayer('building-3d')?.type ?? null);
@@ -336,6 +463,12 @@ async function main() {
     );
     await page.waitForFunction(() => document.querySelector('#panel')?.innerText.includes('Click the plot edge that faces the road'), null, { timeout: 10_000 });
     check(true, 'closed plot without a road asks for the road edge (AC-08)');
+    // Closing the plot eases the camera to it: centred, tilted to 55 degrees, bearing kept, close enough to work on.
+    await cameraSettled(page);
+    const framed = await camera(page);
+    check(Math.abs(framed.lng - CENTRE[0]) < 1e-4 && Math.abs(framed.lat - CENTRE[1]) < 1e-4, 'closing the plot centres the camera on it');
+    check(Math.abs(framed.pitch - 55) < 0.5 && Math.abs(framed.bearing - -20) < 0.5, `the camera tilts to 55 degrees and keeps the bearing (${framed.pitch.toFixed(1)}, ${framed.bearing.toFixed(1)})`);
+    check(framed.zoom >= 16.5 && framed.zoom <= 18.5, `the camera zooms to the plot (zoom ${framed.zoom.toFixed(2)})`);
     check(!(await panelText(page)).includes('Concept designs'), 'no designs are shown before a road is chosen (AC-08)');
     const tealBefore = await tealPixels(page, await plotScreenBox(page, P1));
 
@@ -345,8 +478,11 @@ async function main() {
       dispatch({ type: 'setRoadWidthText', edgeIndex: 0, text: '12' });
     });
     await page.waitForSelector('.design', { timeout: 10_000 });
+    // The first accepted road width eases the camera again, this time to fit the tallest design.
+    await cameraSettled(page);
     await settle(page);
-    await page.waitForTimeout(1500);
+    const withDesign = await camera(page);
+    check(withDesign.zoom >= 17 && withDesign.zoom <= 18.5 && withDesign.zoom <= framed.zoom + 1e-6, `the camera pulls back to fit the tallest design (zoom ${framed.zoom.toFixed(2)} to ${withDesign.zoom.toFixed(2)})`);
     const text = await panelText(page);
     check(/2,00\d\s*m²|1,99\d\s*m²/.test(text), 'plot area reads about 2,000 m² (AC-03)');
     check(/16,000\s*m²/.test(text), 'panel shows the 16,000 m² floor-area limit (AC-13)');
@@ -367,8 +503,31 @@ async function main() {
     console.log(`screenshot: ${SHOT}`);
 
     // Switching the design keeps working and an invalid width keeps the previous results (AC-10).
+    // Design tabs: only the selected design's card shows, and a one-line verdict per design stays under the tabs.
+    check((await page.locator('[role="tablist"] [role="tab"]').count()) === 2, 'the two designs are tabs in a tablist');
+    check((await page.locator('#design-tab-A').getAttribute('aria-selected')) === 'true', 'Design A is the selected tab at first');
+    check((await page.locator('#design-panel-A').isVisible()) && !(await page.locator('#design-panel-B').isVisible()), 'only the selected design shows its card');
+    const verdictLines = await page.locator('.verdict').allInnerTexts();
+    check(verdictLines.length === 2 && verdictLines[0].startsWith('Design A') && verdictLines[1].startsWith('Design B'), `each design has a verdict line under the tabs (${verdictLines.join(' | ')})`);
     await page.click('[data-action="show-B"]');
-    check((await page.locator('[data-action="show-B"]').getAttribute('aria-pressed')) === 'true', 'the design toggle switches to Design B');
+    check((await page.locator('#design-tab-B').getAttribute('aria-selected')) === 'true', 'the design tabs switch to Design B');
+    check((await page.locator('#design-panel-B').isVisible()) && !(await page.locator('#design-panel-A').isVisible()), 'Design B shows its card and Design A hides its own');
+    await page.locator('#design-tab-B').focus();
+    await page.keyboard.press('Home');
+    await page.waitForFunction(() => document.activeElement?.id === 'design-tab-A' && document.activeElement.getAttribute('aria-selected') === 'true', null, { timeout: 5_000 });
+    check(true, 'Home selects and focuses the first design tab');
+    await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(() => document.activeElement?.id === 'design-tab-B' && document.activeElement.getAttribute('aria-selected') === 'true', null, { timeout: 5_000 });
+    check(true, 'the right arrow selects and focuses the next design tab');
+    await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(() => document.activeElement?.id === 'design-tab-A', null, { timeout: 5_000 });
+    await page.keyboard.press('End');
+    await page.waitForFunction(() => document.activeElement?.id === 'design-tab-B', null, { timeout: 5_000 });
+    check(true, 'the arrows wrap round and End selects the last tab');
+    check((await page.locator('#design-tab-A').getAttribute('tabindex')) === '-1', 'only the selected tab is in the tab order');
+    await settle(page);
+    await page.screenshot({ path: SHOT_DESIGN_B });
+    console.log(`screenshot: ${SHOT_DESIGN_B}`);
     await page.fill('.road-row input', 'abc');
     // The panel redraws on the next animation frame, so wait for the message instead of reading it at once.
     await page.waitForSelector('.field-error', { timeout: 5_000 });
@@ -475,24 +634,61 @@ async function main() {
     check(yellowClosed <= yellowBefore + 5, 'the preview and hint are gone once the plot is closed');
     await page.waitForFunction(() => document.querySelector('#panel')?.innerText.includes('Click the plot edge that faces the road'), null, { timeout: 10_000 });
     check(true, 'clicking the map draws a plot and clicking the first corner closes it');
-    const mid = { x: (corners[0].x + corners[1].x) / 2, y: (corners[0].y + corners[1].y) / 2 };
+    // The camera eases to the closed plot, so the corners are projected again once it has stopped.
+    await cameraSettled(page);
+    const cornersNow = await page.evaluate(({ points }) => points.map((p) => window.__plotStudio.map.project(p)).map((p) => ({ x: p.x, y: p.y })), { points: P1 });
+    const mid = { x: (cornersNow[0].x + cornersNow[1].x) / 2, y: (cornersNow[0].y + cornersNow[1].y) / 2 };
     await page.mouse.move(...at(mid));
     await page.waitForTimeout(300);
     await page.mouse.click(...at(mid));
     await page.waitForSelector('.road-row input', { timeout: 10_000 });
     check(true, 'clicking a plot edge marks it as the road and shows the width input (AC-09)');
-    await page.keyboard.type('12');
-    await page.waitForSelector('.design', { timeout: 10_000 });
-    check(true, 'typing a width shows the designs');
+    // Typing keeps the box focused: the panel must not rebuild or move it between keystrokes (AC-09).
+    const roadInput = page.locator('.road-row input');
+    await roadInput.click();
+    await page.keyboard.type('12', { delay: 120 });
+    // The chosen tab (B, left over from earlier) decides which card is visible, so wait for the cards to exist.
+    await page.waitForSelector('.design', { state: 'attached', timeout: 10_000 });
+    check((await roadInput.inputValue()) === '12', 'typing 12 slowly leaves 12 in the road-width box, not 1');
+    check(await roadInput.evaluate((el) => document.activeElement === el), 'the road-width box keeps focus while typing');
+    await page.waitForFunction(() => /Achieved 12\s*m\b/.test(document.querySelector('#panel').innerText), null, { timeout: 10_000 });
+    check(true, 'the panel shows a 12 m road after typing 12');
+    await page.keyboard.type('.5', { delay: 120 });
+    check((await roadInput.inputValue()) === '12.5', 'typing 12.5 slowly leaves 12.5 in the box');
+    check(await roadInput.evaluate((el) => document.activeElement === el && el.selectionStart === 4 && el.selectionEnd === 4), 'focus and the caret stay at the end of 12.5');
+    await page.waitForFunction(() => /Achieved 12\.5\s*m\b/.test(document.querySelector('#panel').innerText), null, { timeout: 10_000 });
+    check(true, 'the panel shows a 12.5 m road after typing 12.5');
+
+    // Recentre on plot: pan away, press the button, and the camera comes back to the plot.
+    await page.evaluate(() => window.__plotStudio.map.jumpTo({ center: [100.57, 13.735], zoom: 15 }));
+    await page.click('[data-action="recentre"]');
+    await cameraSettled(page);
+    const recentred = await camera(page);
+    // The plot sits a little below the middle of the map so the tower above it stays in view, so allow that offset.
+    check(Math.abs(recentred.lng - CENTRE[0]) < 5e-4 && Math.abs(recentred.lat - CENTRE[1]) < 5e-4 && recentred.zoom > 16.5, 'Recentre on plot brings the camera back to the plot');
 
     await checkPanelStates(browser);
+    await checkMapFailure(browser);
 
     // Layout at phone width: no horizontal scroll.
     const phone = await openApp(browser, { width: 390, height: 844 });
     const overflow = await phone.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     check(overflow <= 0, 'no horizontal scroll at 390 px wide');
+    await phone.waitForSelector('.map-status.loading', { state: 'hidden', timeout: 30_000 });
+    const phoneInView = await zonePointsInView(phone);
+    check(phoneInView === ZONE.length, `the whole zone outline is in view on a phone at the start (${phoneInView} of ${ZONE.length} points)`);
+    // The legend is a closed "Legend" button on a phone and opens on a tap.
+    const toggle = phone.locator('.legend-toggle');
+    check((await toggle.isVisible()) && (await toggle.getAttribute('aria-expanded')) === 'false' && !(await phone.locator('.legend ul').isVisible()), 'on a phone the legend starts closed behind a Legend button');
+    check(((await toggle.boundingBox())?.height ?? 0) >= 44, 'the Legend button is at least 44 px tall');
     await phone.screenshot({ path: SHOT_MOBILE });
     console.log(`screenshot: ${SHOT_MOBILE}`);
+    await toggle.click();
+    check((await toggle.getAttribute('aria-expanded')) === 'true' && (await phone.locator('.legend ul').isVisible()), 'tapping Legend opens it');
+    await toggle.click();
+    check(!(await phone.locator('.legend ul').isVisible()), 'tapping Legend again closes it');
+    const desktopLegend = await page.locator('.legend-toggle').isVisible();
+    check(!desktopLegend && (await page.locator('.legend ul').isVisible()), 'on a desktop screen the legend list is always shown and has no toggle');
   } finally {
     await browser.close();
     server.kill();

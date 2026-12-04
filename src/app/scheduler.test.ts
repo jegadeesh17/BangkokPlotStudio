@@ -116,4 +116,48 @@ describe('frame scheduler', () => {
     clock.tick();
     expect(frames).toHaveLength(0);
   });
+
+  // When the engine throws, the frame carries the error and no result, so the panel and the map clear instead of showing a stale plot.
+  it('reports an engine error with no result, never the previous one, and recovers on the next good input', () => {
+    const { clock, store, frames, evaluate } = setup();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    closeFixturePlot(store);
+    clock.tick();
+    expect(frames[0].result).toBe(FIXTURE_RESULT);
+    expect(frames[0].error).toBeNull();
+
+    evaluate.mockImplementation(() => {
+      throw new Error('clipper blew up');
+    });
+    store.dispatch({ type: 'moveVertex', index: 0, point: [100.5, 13.71] });
+    clock.tick();
+    expect(frames[1].result).toBeNull();
+    expect(frames[1].error).toBe('clipper blew up');
+    expect(log).toHaveBeenCalled();
+
+    // A later frame with the same failing input tries again instead of reusing a cached result.
+    store.dispatch({ type: 'hover', target: { kind: 'edge', index: 1 } });
+    clock.tick();
+    expect(frames[2].result).toBeNull();
+    expect(frames[2].error).toBe('clipper blew up');
+
+    evaluate.mockImplementation(() => FIXTURE_RESULT);
+    store.dispatch({ type: 'moveVertex', index: 0, point: [100.5, 13.72] });
+    clock.tick();
+    expect(frames[3].result).toBe(FIXTURE_RESULT);
+    expect(frames[3].error).toBeNull();
+    log.mockRestore();
+  });
+
+  it('reports a thrown value that is not an Error as text', () => {
+    const { clock, store, frames, evaluate } = setup();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    evaluate.mockImplementation(() => {
+      throw 'plain string';
+    });
+    closeFixturePlot(store);
+    clock.tick();
+    expect(frames[0].error).toBe('plain string');
+    log.mockRestore();
+  });
 });

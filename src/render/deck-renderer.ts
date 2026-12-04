@@ -34,8 +34,16 @@ const DASH_PX = 9;
 const GAP_PX = 6;
 const CLOSE_RING_RADIUS_PX = 14;
 
-const PICK_RADIUS_VERTEX = 9;
+// Pick radii in screen pixels. A finger is far less precise than a mouse, so coarse pointers get bigger targets.
+const PICK_RADIUS_VERTEX = 11;
 const PICK_RADIUS_EDGE = 7;
+const PICK_RADIUS_VERTEX_COARSE = 16;
+const PICK_RADIUS_EDGE_COARSE = 12;
+const HANDLE_RADIUS_PX = 9;
+
+function isCoarsePointer(): boolean {
+  return typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+}
 
 // Rings at height z, with holes. deck.gl extrudes upward from the ring's own z.
 function withZ(ring: Ring, z: number): Position[] {
@@ -110,9 +118,10 @@ export class DeckSceneRenderer implements SceneRenderer {
   }
 
   pick(x: number, y: number): PickTarget | null {
-    const vertex = this.overlay.pickObject({ x, y, radius: PICK_RADIUS_VERTEX, layerIds: ['plot-handles'] });
+    const coarse = isCoarsePointer();
+    const vertex = this.overlay.pickObject({ x, y, radius: coarse ? PICK_RADIUS_VERTEX_COARSE : PICK_RADIUS_VERTEX, layerIds: ['plot-handles'] });
     if (vertex && vertex.index >= 0) return { kind: 'vertex', index: vertex.index };
-    const edge = this.overlay.pickObject({ x, y, radius: PICK_RADIUS_EDGE, layerIds: ['plot-edges'] });
+    const edge = this.overlay.pickObject({ x, y, radius: coarse ? PICK_RADIUS_EDGE_COARSE : PICK_RADIUS_EDGE, layerIds: ['plot-edges'] });
     const picked = edge?.object as SceneEdge | undefined;
     if (picked) return { kind: 'edge', index: picked.index };
     return null;
@@ -223,7 +232,7 @@ export class DeckSceneRenderer implements SceneRenderer {
       lineWidthUnits: 'pixels',
       getLineWidth: 2,
       radiusUnits: 'pixels',
-      getRadius: 6,
+      getRadius: HANDLE_RADIUS_PX,
       pickable: true,
     });
 

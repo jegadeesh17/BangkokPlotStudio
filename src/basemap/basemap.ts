@@ -1,7 +1,7 @@
 // MapLibre map over OpenFreeMap. Hides the style's layer ids and the building restyle.
 import { Map as MaplibreMap, NavigationControl } from 'maplibre-gl';
 import type { FilterSpecification } from 'maplibre-gl';
-import { ATTRIBUTION, MAP_SETTINGS } from '../config';
+import { ATTRIBUTION, MAP_SETTINGS, startZoomFor } from '../config';
 import type { LngLat } from '../rules';
 
 // 3D building layer that ships in the OpenFreeMap "liberty" style, and the id of our fallback if it ever goes away.
@@ -13,8 +13,26 @@ const BUILDING_COLOUR_FADED = '#d4d6d9';
 const BUILDING_OPACITY = 0.85;
 const BUILDING_OPACITY_FADED = 0.35;
 
+// The part of a vector or raster tile source that Retry uses.
+interface TileSource {
+  url?: string;
+  tiles?: string[];
+  setUrl?(url: string): unknown;
+  setTiles?(tiles: string[]): unknown;
+}
+
+/** loading until the map first goes idle; error after a style or tile failure, until Retry; ready otherwise. */
+export type BasemapStatus = 'loading' | 'ready' | 'error';
+
 export interface Basemap {
   map: MaplibreMap;
+  /** True once the style has loaded, which is when drawing may start. */
+  isStyleReady(): boolean;
+  status(): BasemapStatus;
+  /** Calls the listener on every status change; returns an unsubscribe function. */
+  onStatus(listener: (status: BasemapStatus) => void): () => void;
+  /** Asks for the style (if it never loaded) or the tiles again. Only ever runs when the user asks. */
+  retry(): void;
   /** Light grey, mostly transparent buildings so the plot's volumes read first. */
   setBuildingsFaded(faded: boolean): void;
   /**
@@ -33,11 +51,12 @@ function plotMaskFilter(ring: readonly LngLat[]): FilterSpecification {
 }
 
 export function createBasemap(container: string | HTMLElement): Basemap {
+  const element = typeof container === 'string' ? document.getElementById(container) : container;
   const map = new MaplibreMap({
     container,
     style: MAP_SETTINGS.style,
     center: MAP_SETTINGS.center,
-    zoom: MAP_SETTINGS.zoom,
+    zoom: startZoomFor(element?.clientWidth ?? 0),
     pitch: MAP_SETTINGS.pitch,
     bearing: MAP_SETTINGS.bearing,
     attributionControl: { customAttribution: ATTRIBUTION },
@@ -73,7 +92,26 @@ export function createBasemap(container: string | HTMLElement): Basemap {
     map.setPaintProperty(id, 'fill-extrusion-opacity', faded ? BUILDING_OPACITY_FADED : BUILDING_OPACITY);
   };
 
+  let styleLoaded = false;
+  let status: BasemapStatus = 'loading';
+  const listeners = new Set<(status: BasemapStatus) => void>();
+  const setStatus = (next: BasemapStatus): void => {
+    if (next === status) return;
+    status = next;
+    for (const listener of [...listeners]) listener(next);
+  };
+  map.on('idle', () => {
+    if (status === 'loading') setStatus('ready');
+  });
+  map.on('error', (event) => {
+    // A request cancelled because the camera moved on is not a failure.
+    if ((event.error as Error | undefined)?.name === 'AbortError') return;
+    console.warn('Map error', event.error);
+    setStatus('error');
+  });
+
   map.on('load', () => {
+    styleLoaded = true;
     if (map.getLayer(STYLE_BUILDING_LAYER_ID)) {
       // Restyle the style's own extrusion layer rather than stacking a second one over the same buildings.
       map.setPaintProperty(STYLE_BUILDING_LAYER_ID, 'fill-extrusion-height', ['coalesce', ['get', 'render_height'], 10]);
@@ -100,8 +138,32 @@ export function createBasemap(container: string | HTMLElement): Basemap {
     applyMask();
   });
 
+  const retry = (): void => {
+    if (status !== 'error') return;
+    setStatus('loading');
+    if (!styleLoaded) {
+      // The style never arrived; asking again fires the load event, which finishes the setup above.
+      map.setStyle(MAP_SETTINGS.style);
+      return;
+    }
+    // Tiles that failed stay failed until their source is told to load again; setting its own URL does that.
+    for (const id of Object.keys(map.getStyle().sources)) {
+      const source = map.getSource(id) as TileSource | undefined;
+      if (source?.url && source.setUrl) source.setUrl(source.url);
+      else if (source?.tiles && source.setTiles) source.setTiles(source.tiles);
+    }
+    map.triggerRepaint();
+  };
+
   return {
     map,
+    isStyleReady: () => styleLoaded,
+    status: () => status,
+    onStatus(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    retry,
     setBuildingsFaded(next: boolean) {
       faded = next;
       if (map.isStyleLoaded() || map.loaded()) applyFade();

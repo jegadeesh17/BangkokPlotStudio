@@ -7,12 +7,27 @@ import type { CheckLine, Design, EvaluateResult, Issue, RuleLine } from '../rule
 import { h } from './dom';
 import type { Child } from './dom';
 import { formatArea, formatLength, formatMetres, formatRequirement, formatValue, superscriptUnits } from './format';
+import { designLabel, designVerdict, tooSmallMessage } from './verdict';
 
 export interface Panel {
   render(frame: Frame): void;
 }
 
 type Dispatch = (action: AppAction) => void;
+
+export interface PanelOptions {
+  /** Moves the camera back to the plot; the panel button calls it. */
+  onRecentre(): void;
+}
+
+const REGIMES: readonly Regime[] = ['A', 'B'];
+
+/** The parts of the designs section that change when the user picks the other design, so they can change in place. */
+interface DesignsView {
+  tabs: Record<Regime, HTMLElement>;
+  verdicts: Record<Regime, HTMLElement>;
+  panels: Record<Regime, HTMLElement>;
+}
 
 interface RoadRow {
   el: HTMLElement;
@@ -22,7 +37,7 @@ interface RoadRow {
   error: HTMLElement;
 }
 
-export function createPanel(root: HTMLElement, dispatch: Dispatch): Panel {
+export function createPanel(root: HTMLElement, dispatch: Dispatch, options: PanelOptions): Panel {
   root.replaceChildren();
   const stepEl = h('section', { class: 'block step', 'aria-live': 'polite' });
   const messagesEl = h('div', { class: 'messages', role: 'status' });
@@ -59,7 +74,23 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch): Panel {
     else if (action === 'cancel') dispatch({ type: 'cancelDrawing' });
     else if (action === 'clear') dispatch({ type: 'clearPlot' });
     else if (action === 'show-A' || action === 'show-B') dispatch({ type: 'showDesign', regime: action.slice(-1) as Regime });
+    else if (action === 'recentre') options.onRecentre();
     else if (action === 'remove-road') dispatch({ type: 'toggleRoadEdge', index: Number(button.dataset.edge) });
+  });
+  // Tabs: arrow keys move between them and select as they go; Home and End jump to the first and last.
+  root.addEventListener('keydown', (event) => {
+    const tab = (event.target as Element).closest<HTMLElement>('[role="tab"]');
+    if (!tab || !designsView) return;
+    const current = REGIMES.indexOf(tab.dataset.regime as Regime);
+    let next: number;
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (current + 1) % REGIMES.length;
+    else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (current - 1 + REGIMES.length) % REGIMES.length;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = REGIMES.length - 1;
+    else return;
+    event.preventDefault();
+    dispatch({ type: 'showDesign', regime: REGIMES[next] });
+    designsView.tabs[REGIMES[next]].focus();
   });
   root.addEventListener('input', (event) => {
     const input = event.target as HTMLInputElement;
@@ -72,18 +103,27 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch): Panel {
   let lastMessages = '';
   let lastResult: EvaluateResult | null | undefined;
   let lastShown: Regime | undefined;
+  let designsView: DesignsView | null = null;
 
-  function renderStep(state: AppState, result: EvaluateResult | null): void {
+  function renderStep(state: AppState, result: EvaluateResult | null, error: string | null): void {
     const { vertices, closed, roads } = state.editor;
-    const key = JSON.stringify([vertices.length, closed, roads.length, roads.some((r) => r.widthM !== null), summary(result)]);
+    const key = JSON.stringify([vertices.length, closed, roads.length, roads.some((r) => r.widthM !== null), summary(result), error !== null]);
     if (key === lastStep) return;
     lastStep = key;
 
     const children: Child[] = [];
-    if (vertices.length === 0) {
+    if (error !== null) {
+      children.push(
+        h('h2', {}, 'The calculation failed'),
+        h('p', { class: 'callout error' }, 'The rules engine hit an error, so no envelope or designs are shown for this plot.'),
+        h('p', { class: 'muted' }, 'Drag a corner to try a different outline, or clear the plot and draw it again.'),
+        clearButton(),
+      );
+    } else if (vertices.length === 0) {
       children.push(
         h('h2', {}, 'Draw your plot'),
         h('p', {}, 'Click the map to place each corner of the plot. Click the first corner again, press Enter or double-click to close it. Escape starts over.'),
+        h('p', { class: 'muted' }, 'Drawing needs a mouse or touch screen.'),
       );
     } else if (!closed) {
       children.push(
@@ -121,14 +161,14 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch): Panel {
             { class: 'prompt' },
             roads.length === 0 ? 'Click the plot edge that faces the road.' : 'Enter the width of the road below.',
           ),
-        clearButton(),
+        h('div', { class: 'actions' }, recentreButton(), clearButton()),
       );
     }
     stepEl.replaceChildren(...children.filter(isNode));
   }
 
-  function renderMessages(state: AppState, result: EvaluateResult | null): void {
-    const warnings = result && result.status !== 'invalid' ? result.warnings : [];
+  function renderMessages(state: AppState, result: EvaluateResult | null, error: string | null): void {
+    const warnings = error === null && result && result.status !== 'invalid' ? result.warnings : [];
     const key = JSON.stringify([state.editor.notice, warnings.map((w) => w.message)]);
     if (key === lastMessages) return;
     lastMessages = key;
@@ -138,7 +178,12 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch): Panel {
     messagesEl.replaceChildren(...children);
   }
 
-  function renderRoads(state: AppState, result: EvaluateResult | null): void {
+  function renderRoads(state: AppState, result: EvaluateResult | null, error: string | null): void {
+    if (error !== null) {
+      // Hidden, not removed: a row that is taken out of the page while it has focus drops the user's place.
+      roadsEl.hidden = true;
+      return;
+    }
     const show = state.editor.closed && result?.status !== 'invalid';
     roadsEl.hidden = !show || state.editor.roads.length === 0;
     const wanted = show ? state.editor.roads : [];
@@ -157,7 +202,9 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch): Panel {
         rows.set(road.edgeIndex, row);
         created = true;
       }
-      roadList.append(row.el); // appending an existing child moves it, which keeps the rows in chosen order
+      // Only touch the DOM when a row is new or out of order: moving a node that holds focus makes the browser blur it,
+      // which would drop the user out of the road-width box after every keystroke.
+      if (roadList.children[order] !== row.el) roadList.insertBefore(row.el, roadList.children[order] ?? null);
       row.title.textContent = `Road ${order + 1}`;
       const length = lengths[road.edgeIndex];
       row.hint.textContent = `Plot edge ${road.edgeIndex + 1}${length === undefined ? '' : `, ${formatLength(length)} long`}`;
@@ -170,17 +217,46 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch): Panel {
   }
 
   function renderResults(state: AppState, result: EvaluateResult | null): void {
-    if (result === lastResult && state.shown === lastShown) return;
+    if (result === lastResult) {
+      // Only the chosen design changed: switch tabs and cards in place, which keeps focus and any open floor table.
+      if (state.shown !== lastShown) {
+        lastShown = state.shown;
+        syncShown(state.shown);
+      }
+      return;
+    }
     lastResult = result;
     lastShown = state.shown;
+    designsView = null;
     if (!result || result.status === 'invalid') {
       resultsEl.replaceChildren();
       return;
     }
     const children: Node[] = [];
-    if (result.status === 'ok') children.push(designsSection(result, state.shown));
+    if (result.status === 'ok') {
+      const section = designsSection(result);
+      designsView = section.view;
+      children.push(section.el);
+    }
     children.push(rulesSection(result.rules));
     resultsEl.replaceChildren(...children);
+    syncShown(state.shown);
+  }
+
+  function syncShown(shown: Regime): void {
+    if (!designsView) return;
+    for (const regime of REGIMES) {
+      const selected = regime === shown;
+      const tab = designsView.tabs[regime];
+      tab.setAttribute('aria-selected', String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      designsView.panels[regime].hidden = !selected;
+      designsView.verdicts[regime].classList.toggle('is-shown', selected);
+    }
+  }
+
+  function recentreButton(): HTMLElement {
+    return h('button', { type: 'button', class: 'btn', 'data-action': 'recentre' }, 'Recentre on plot');
   }
 
   function clearButton(): HTMLElement {
@@ -188,10 +264,10 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch): Panel {
   }
 
   return {
-    render({ state, result }) {
-      renderStep(state, result);
-      renderMessages(state, result);
-      renderRoads(state, result);
+    render({ state, result, error }) {
+      renderStep(state, result, error);
+      renderMessages(state, result, error);
+      renderRoads(state, result, error);
       renderResults(state, result);
     },
   };
@@ -240,6 +316,12 @@ function createRoadRow(edgeIndex: number): RoadRow {
   return { el, title, hint, input, error };
 }
 
+// A rule that depends on the road shows no figure until a width is entered; say what is missing instead of a bare dash.
+function ruleValue(rule: RuleLine): HTMLElement {
+  if (rule.valueForPlot === null) return h('span', { class: 'rule-pending' }, 'Enter a road width');
+  return h('strong', { class: 'num' }, formatValue(rule.valueForPlot, rule.unit));
+}
+
 function rulesSection(rules: readonly RuleLine[]): HTMLElement {
   return h(
     'section',
@@ -252,7 +334,7 @@ function rulesSection(rules: readonly RuleLine[]): HTMLElement {
         h(
           'li',
           { class: 'rule' },
-          h('div', { class: 'rule-head' }, h('span', { class: 'rule-name' }, rule.label), h('strong', { class: 'num' }, formatValue(rule.valueForPlot, rule.unit))),
+          h('div', { class: 'rule-head' }, h('span', { class: 'rule-name' }, rule.label), ruleValue(rule)),
           h('p', { class: 'rule-limit' }, superscriptUnits(rule.limit)),
           h('p', { class: 'rule-source' }, `${rule.source.document}, ${rule.source.clause}`),
         ),
@@ -261,30 +343,53 @@ function rulesSection(rules: readonly RuleLine[]): HTMLElement {
   );
 }
 
-function designsSection(result: Extract<EvaluateResult, { status: 'ok' }>, shown: Regime): HTMLElement {
-  const toggle = h(
-    'div',
-    { class: 'segmented', role: 'group', 'aria-label': 'Design shown on the map' },
-    ...(['A', 'B'] as const).map((regime) => {
-      const design = result.regimes[regime].design;
-      return h(
-        'button',
-        { type: 'button', class: 'seg', 'data-action': `show-${regime}`, 'aria-pressed': String(shown === regime) },
-        design.name,
-      );
-    }),
-  );
-  return h(
+function designsSection(result: Extract<EvaluateResult, { status: 'ok' }>): { el: HTMLElement; view: DesignsView } {
+  const tabs = {} as Record<Regime, HTMLElement>;
+  const verdicts = {} as Record<Regime, HTMLElement>;
+  const panels = {} as Record<Regime, HTMLElement>;
+  for (const regime of REGIMES) {
+    const { design, envelope } = result.regimes[regime];
+    tabs[regime] = h(
+      'button',
+      {
+        type: 'button',
+        role: 'tab',
+        class: 'seg',
+        id: `design-tab-${regime}`,
+        'aria-controls': `design-panel-${regime}`,
+        'aria-selected': 'false',
+        tabindex: '-1',
+        'data-action': `show-${regime}`,
+        'data-regime': regime,
+      },
+      design.name,
+    );
+    const verdict = designVerdict(design, envelope.buildable);
+    verdicts[regime] = h(
+      'li',
+      { class: `verdict ${verdict.pass ? 'pass' : 'fail'}` },
+      h('strong', {}, designLabel(design)),
+      superscriptUnits(verdict.text.slice(designLabel(design).length)),
+    );
+    panels[regime] = h(
+      'div',
+      { role: 'tabpanel', id: `design-panel-${regime}`, 'aria-labelledby': `design-tab-${regime}`, hidden: true },
+      designCard(design, envelope.buildable),
+    );
+  }
+  const el = h(
     'section',
     { class: 'block designs', 'aria-labelledby': 'designs-heading' },
     h('h2', { id: 'designs-heading' }, 'Concept designs'),
-    h('p', { class: 'muted' }, 'Choose which design and envelope to show on the map. Both checklists stay here.'),
-    toggle,
-    ...(['A', 'B'] as const).map((regime) => designCard(result.regimes[regime].design, result.regimes[regime].envelope.buildable, shown === regime)),
+    h('p', { class: 'muted' }, 'Pick a design to see its envelope on the map and its checklist below.'),
+    h('div', { class: 'segmented', role: 'tablist', 'aria-label': 'Design shown on the map' }, ...REGIMES.map((r) => tabs[r])),
+    h('ul', { class: 'verdicts' }, ...REGIMES.map((r) => verdicts[r])),
+    ...REGIMES.map((r) => panels[r]),
   );
+  return { el, view: { tabs, verdicts, panels } };
 }
 
-function designCard(design: Design, buildable: boolean, shown: boolean): HTMLElement {
+function designCard(design: Design, buildable: boolean): HTMLElement {
   const stats: [string, string][] = [
     ['Floor area', formatArea(design.totalFloorAreaM2)],
     ['Height', formatMetres(design.heightM)],
@@ -293,7 +398,7 @@ function designCard(design: Design, buildable: boolean, shown: boolean): HTMLEle
   ];
   return h(
     'article',
-    { class: `design${shown ? ' is-shown' : ''}`, 'aria-labelledby': `design-${design.id}` },
+    { class: 'design', 'aria-labelledby': `design-${design.id}` },
     h(
       'header',
       { class: 'design-head' },
@@ -301,6 +406,7 @@ function designCard(design: Design, buildable: boolean, shown: boolean): HTMLEle
       badge(design.pass),
     ),
     !buildable && h('p', { class: 'callout warning' }, 'No buildable area for this design after the setbacks.'),
+    design.tooSmallForMinFloor && h('p', { class: 'callout warning' }, tooSmallMessage(design)),
     h('dl', { class: 'facts' }, ...stats.map(([name, value]) => h('div', {}, h('dt', {}, name), h('dd', { class: 'num' }, value)))),
     ...design.notes.map((note) => h('p', { class: 'note' }, superscriptUnits(note))),
     h('ul', { class: 'checklist' }, ...design.checklist.map(checkItem)),

@@ -1,4 +1,4 @@
-// End-to-end wiring for milestone 1: the store, the frame scheduler, the real rules engine, buildScene and the renderer
+// End-to-end wiring: the store, the frame scheduler, the real rules engine, buildScene and the renderer
 // seam, driven the way main.ts drives them. Only the animation frame is replaced, by a queue the test runs by hand.
 // Each test names the acceptance criteria (SPEC section 4) it exercises.
 import { describe, expect, it } from 'vitest';
@@ -108,7 +108,7 @@ function insideRing(p: LngLat, ring: Ring): boolean {
 
 const P1 = rectangle(40, 50);
 
-describe('M1 wiring: a plot from first corner to both designs', () => {
+describe('App wiring: a plot from first corner to both designs', () => {
   // AC-03, AC-08, AC-09, AC-12, AC-13, AC-22, AC-28, AC-29, AC-30, AC-31, AC-32, AC-33
   it('draws P1, shows rules but no designs until a road is chosen, then shows both regimes through the scene', () => {
     const app = mountApp();
@@ -206,7 +206,7 @@ describe('M1 wiring: a plot from first corner to both designs', () => {
   });
 });
 
-describe('M1 wiring: rules that visibly change the output', () => {
+describe('App wiring: rules that visibly change the output', () => {
   it('AC-22, AC-27: changing the road width from 12 m to 4 m changes the building line, the height and the designs', () => {
     const app = mountApp();
     drawPlot(app, P1);
@@ -379,7 +379,8 @@ describe('M1 wiring: rules that visibly change the output', () => {
     chooseRoad(narrow, 0, '12');
     const capped = expectOk(narrow.latest.result!).regimes.B.design;
     expect(capped.totalFloorAreaM2).toBeLessThanOrEqual(30000);
-    expect(capped.totalFloorAreaM2).toBe(30000);
+    // The floors are trimmed against the measured geometry, so the total may fall short of the limit by under 1 m2 a floor.
+    expect(capped.totalFloorAreaM2).toBeGreaterThanOrEqual(30000 - capped.floors.length);
     expect(capped.notes.join(' ')).toContain('Road width capped floor area at 30,000 m²');
 
     const wide = mountApp();
@@ -389,7 +390,7 @@ describe('M1 wiring: rules that visibly change the output', () => {
   });
 });
 
-describe('M1 wiring: plot states the user can reach', () => {
+describe('App wiring: plot states the user can reach', () => {
   // AC-04: an L-shaped plot is accepted, and every later result uses its real outline (the notch stays empty).
   it('AC-04: an L-shaped plot is accepted with its real area and its envelope stays out of the notch', () => {
     const l = plotFromMetres(TEST_ORIGIN, [

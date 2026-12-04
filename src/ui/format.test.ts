@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatArea, formatLength, formatRequirement, formatValue, superscriptUnits } from './format';
+import { formatArea, formatLength, formatMetres, formatRequirement, formatValue, superscriptUnits } from './format';
 
 describe('number formatting', () => {
   // AC-13: the headline limit for P1 reads 16,000 m².
@@ -17,6 +17,19 @@ describe('number formatting', () => {
 
   it('shows a dash for a value that is not known yet', () => {
     expect(formatValue(null, 'm')).toBe('–');
+  });
+
+  // A value that rounds to nothing must read 0, never "-0".
+  it('never prints a negative zero', () => {
+    expect(formatMetres(-0)).toBe('0 m');
+    expect(formatMetres(-0.004)).toBe('0 m');
+    expect(formatLength(-0.01)).toBe('0 m');
+    expect(formatArea(-0.4)).toBe('0 m²');
+    expect(formatValue(-0, 'm')).toBe('0 m');
+    expect(formatValue(-0.001, 'percent')).toBe('0%');
+    expect(formatValue(-0.001, 'ratio')).toBe('0 : 1');
+    // A real negative number keeps its sign.
+    expect(formatMetres(-1.5)).toBe('-1.5 m');
   });
 
   it('words each comparator', () => {

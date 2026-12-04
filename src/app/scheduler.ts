@@ -8,6 +8,8 @@ export interface Frame {
   state: AppState;
   /** Null until the plot is closed. */
   result: EvaluateResult | null;
+  /** Set when the rules engine threw; the result is then null so nothing from an earlier plot stays on screen. */
+  error: string | null;
 }
 
 export interface SchedulerOptions {
@@ -41,11 +43,21 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
     const state = store.getState();
     const input = toEvaluateInput(state);
     const key = input === null ? null : JSON.stringify(input);
+    let error: string | null = null;
     if (key !== lastKey || (input !== null && lastResult === null)) {
-      lastResult = input === null ? null : run(input);
-      lastKey = key;
+      try {
+        lastResult = input === null ? null : run(input);
+        lastKey = key;
+      } catch (cause) {
+        // Never keep an earlier result on screen for a plot the engine could not handle. Forgetting the key makes the
+        // next frame try again, so the panel recovers as soon as the input is something the engine accepts.
+        console.error('The rules engine failed', cause);
+        lastResult = null;
+        lastKey = null;
+        error = cause instanceof Error && cause.message ? cause.message : String(cause);
+      }
     }
-    onFrame({ state, result: lastResult });
+    onFrame({ state, result: lastResult, error });
   };
 
   const schedule = (): void => {
