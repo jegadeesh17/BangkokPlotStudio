@@ -16,4 +16,12 @@ export const COLOURS = {
   edgeInvalid: [220, 38, 38, 255] as Rgba,
   handleFill: [255, 255, 255, 255] as Rgba,
   handleLine: [30, 41, 59, 255] as Rgba,
+  previewLine: [255, 255, 255, 255] as Rgba,
+  previewCasing: [30, 41, 59, 200] as Rgba,
+  closeRing: [250, 204, 21, 255] as Rgba,
+  closeLabel: [255, 255, 255, 255] as Rgba,
+  closeLabelBackground: [30, 41, 59, 235] as Rgba,
 };
+
+// Same stack as the page (--font in style.css), for the one piece of text drawn on the map.
+export const LABEL_FONT = "system-ui, 'Segoe UI', 'Leelawadee UI', Tahoma, sans-serif";

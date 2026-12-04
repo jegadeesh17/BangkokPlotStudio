@@ -1,7 +1,7 @@
 // Turns app state and the engine's result into the Scene the renderer draws. Pure.
 import { ZONE_OUTLINE } from '../rules';
 import type { EvaluateResult, LngLat } from '../rules';
-import type { EdgeRole, Scene, SceneEdge } from '../render/scene-types';
+import type { EdgeRole, Scene, SceneEdge, ScenePreview } from '../render/scene-types';
 import type { AppState } from './store';
 
 function edgesOf(state: AppState): SceneEdge[] {
@@ -18,6 +18,17 @@ function edgesOf(state: AppState): SceneEdge[] {
   return edges;
 }
 
+function previewOf(state: AppState): ScenePreview | null {
+  const { vertices, closed, cursor } = state.editor;
+  if (closed || !cursor || vertices.length === 0) return null;
+  const last = vertices[vertices.length - 1];
+  // The pointer is already over the first corner (the same pick that makes a click close the ring), so snap the line to it.
+  const closing = vertices.length >= 3 && state.hover?.kind === 'vertex' && state.hover.index === 0;
+  const end = closing ? vertices[0] : cursor;
+  if (last[0] === end[0] && last[1] === end[1]) return null;
+  return { path: [last, end], closeHint: closing ? vertices[0] : null };
+}
+
 export function buildScene(state: AppState, result: EvaluateResult | null): Scene {
   const { vertices, closed } = state.editor;
   const plot = vertices.length === 0 ? null : { ring: vertices, closed, valid: result?.status !== 'invalid' };
@@ -30,6 +41,8 @@ export function buildScene(state: AppState, result: EvaluateResult | null): Scen
     envelope: [],
     design: null,
   };
+  const preview = previewOf(state);
+  if (preview) scene.preview = preview;
   if (result?.status !== 'ok') return scene;
 
   const regime = result.regimes[state.shown];

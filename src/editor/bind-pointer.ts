@@ -63,6 +63,14 @@ export function bindPointer(map: MaplibreMap, renderer: SceneRenderer, store: St
     }
     if (e.type === 'touchmove') return;
     dispatch({ type: 'hover', target: renderer.pick(e.point.x, e.point.y) });
+    // While the ring is open the pointer also drives the rubber-band line; a closed plot ignores it.
+    if (!store.getState().editor.closed) dispatch({ type: 'pointerMove', point: lngLatOf(e) });
+  };
+
+  const onLeave = (): void => {
+    if (dragging !== null) return;
+    dispatch({ type: 'hover', target: null });
+    dispatch({ type: 'pointerMove', point: null });
   };
 
   const endDrag = (): void => {
@@ -117,6 +125,7 @@ export function bindPointer(map: MaplibreMap, renderer: SceneRenderer, store: St
   map.on('touchcancel', endDrag);
   map.on('click', onClick);
   map.on('dblclick', onDoubleClick);
+  canvas.addEventListener('mouseleave', onLeave);
   window.addEventListener('keydown', onKey);
   // A release outside the map still has to end the drag, or panning stays disabled.
   window.addEventListener('mouseup', endDrag);
@@ -132,6 +141,7 @@ export function bindPointer(map: MaplibreMap, renderer: SceneRenderer, store: St
     map.off('touchcancel', endDrag);
     map.off('click', onClick);
     map.off('dblclick', onDoubleClick);
+    canvas.removeEventListener('mouseleave', onLeave);
     window.removeEventListener('keydown', onKey);
     window.removeEventListener('mouseup', endDrag);
   };

@@ -1,11 +1,11 @@
 // The only file that imports deck.gl. One interleaved MapboxOverlay, so our volumes are depth-tested against the map's buildings.
 import { MapboxOverlay } from '@deck.gl/mapbox';
-import { PathLayer, ScatterplotLayer, SolidPolygonLayer } from '@deck.gl/layers';
+import { PathLayer, ScatterplotLayer, SolidPolygonLayer, TextLayer } from '@deck.gl/layers';
 import type { Layer, Position } from '@deck.gl/core';
 import type { IControl, Map as MaplibreMap } from 'maplibre-gl';
 import type { EnvelopeBlock, Floor, LngLat, MultiPolygon, Ring } from '../rules';
-import { COLOURS, type Rgba } from './colours';
-import type { PickTarget, Scene, SceneEdge, SceneRenderer } from './scene-types';
+import { COLOURS, LABEL_FONT, type Rgba } from './colours';
+import type { PickTarget, Scene, SceneEdge, ScenePreview, SceneRenderer } from './scene-types';
 
 export interface DeckRendererOptions {
   /** Pass false to fall back to a separate canvas above the map (no occlusion by map buildings). */
@@ -24,6 +24,11 @@ interface FloorExtrusion extends Extrusion {
 
 // The editing handles stay visible and grabbable even where a building stands in front of the ground.
 const ALWAYS_ON_TOP = { depthCompare: 'always' } as const;
+
+// Rubber-band line: dash and gap lengths in screen pixels.
+const DASH_PX = 9;
+const GAP_PX = 6;
+const CLOSE_RING_RADIUS_PX = 14;
 
 const PICK_RADIUS_VERTEX = 9;
 const PICK_RADIUS_EDGE = 7;
@@ -209,6 +214,79 @@ export class DeckSceneRenderer implements SceneRenderer {
     });
 
     // Opaque design before the translucent envelope, so the envelope blends over it.
-    return [zoneLayer, setbackLayer, designLayer, envelopeLayer, edgeCasing, edgeLayer, handleLayer];
+    return [zoneLayer, setbackLayer, designLayer, envelopeLayer, edgeCasing, edgeLayer, ...this.previewLayers(scene.preview), handleLayer, ...this.closeHintLayers(scene.preview)];
+  }
+
+  // deck.gl's dash extension is a separate package, so the dashes are cut here from the line's length on screen.
+  private dashes(path: [LngLat, LngLat]): [LngLat, LngLat][] {
+    const [a, b] = path;
+    const pa = this.map.project([a[0], a[1]]);
+    const pb = this.map.project([b[0], b[1]]);
+    const length = Math.hypot(pb.x - pa.x, pb.y - pa.y);
+    if (!Number.isFinite(length) || length <= DASH_PX) return [path];
+    const at = (t: number): LngLat => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    const out: [LngLat, LngLat][] = [];
+    for (let start = 0; start < length; start += DASH_PX + GAP_PX) {
+      out.push([at(start / length), at(Math.min(start + DASH_PX, length) / length)]);
+    }
+    return out;
+  }
+
+  private previewLayers(preview: ScenePreview | null | undefined): Layer[] {
+    if (!preview) return [];
+    const segments = this.dashes(preview.path);
+    const line = (id: string, colour: Rgba, width: number): PathLayer<[LngLat, LngLat]> =>
+      new PathLayer<[LngLat, LngLat]>({
+        id,
+        parameters: ALWAYS_ON_TOP,
+        data: segments,
+        getPath: (s) => toPositions(s),
+        getColor: colour,
+        getWidth: width,
+        widthUnits: 'pixels',
+        pickable: false,
+      });
+    return [line('plot-preview-casing', COLOURS.previewCasing, 5), line('plot-preview', COLOURS.previewLine, 3)];
+  }
+
+  private closeHintLayers(preview: ScenePreview | null | undefined): Layer[] {
+    const corner = preview?.closeHint;
+    if (!corner) return [];
+    const data = [corner];
+    return [
+      new ScatterplotLayer<LngLat>({
+        id: 'close-hint-ring',
+        parameters: ALWAYS_ON_TOP,
+        data,
+        getPosition: (p): Position => [p[0], p[1]],
+        filled: false,
+        stroked: true,
+        getLineColor: COLOURS.closeRing,
+        lineWidthUnits: 'pixels',
+        getLineWidth: 3,
+        radiusUnits: 'pixels',
+        getRadius: CLOSE_RING_RADIUS_PX,
+        pickable: false,
+      }),
+      new TextLayer<LngLat>({
+        id: 'close-hint-label',
+        parameters: ALWAYS_ON_TOP,
+        data,
+        getPosition: (p): Position => [p[0], p[1]],
+        getText: () => 'Click to close',
+        getColor: COLOURS.closeLabel,
+        getSize: 13,
+        sizeUnits: 'pixels',
+        fontFamily: LABEL_FONT,
+        fontWeight: 600,
+        background: true,
+        getBackgroundColor: COLOURS.closeLabelBackground,
+        backgroundPadding: [6, 3],
+        getTextAnchor: 'start',
+        getAlignmentBaseline: 'bottom',
+        getPixelOffset: [CLOSE_RING_RADIUS_PX + 4, -(CLOSE_RING_RADIUS_PX + 2)],
+        pickable: false,
+      }),
+    ];
   }
 }

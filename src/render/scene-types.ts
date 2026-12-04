@@ -9,6 +9,14 @@ export interface SceneEdge {
   role: EdgeRole;
 }
 
+/** The rubber-band line while the ring is still open. */
+export interface ScenePreview {
+  /** From the last corner to the pointer, or to the first corner when the click would close the ring. */
+  path: [LngLat, LngLat];
+  /** The first corner, set when the pointer is close enough that a click closes the plot. */
+  closeHint: LngLat | null;
+}
+
 export interface Scene {
   /** Approximate outline of zone ย.10-7. */
   zone: Ring;
@@ -22,6 +30,8 @@ export interface Scene {
   envelope: EnvelopeBlock[];
   /** Shown design only, solid. */
   design: { floors: Floor[]; pass: boolean } | null;
+  /** Present only while drawing and the pointer is on the map. */
+  preview?: ScenePreview | null;
 }
 
 export type PickTarget = { kind: 'vertex'; index: number } | { kind: 'edge'; index: number };

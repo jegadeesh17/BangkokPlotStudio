@@ -31,12 +31,19 @@ const store = createStore();
 const panel = createPanel(panelRoot, store.dispatch);
 
 let buildingsFaded = false;
+let maskedRing: unknown = null;
 const scheduler = createScheduler({
   store,
   onFrame: (frame) => {
     renderer.render(buildScene(frame.state, frame.result));
     panel.render(frame);
-    const closed = frame.state.editor.closed;
+    const { closed, vertices } = frame.state.editor;
+    // The ring's identity changes on every vertex move, so a drag re-cuts the buildings; hover and design switches do not.
+    const ring = closed ? vertices : null;
+    if (ring !== maskedRing) {
+      maskedRing = ring;
+      basemap.setPlotMask(ring);
+    }
     if (closed !== buildingsFaded) {
       buildingsFaded = closed;
       basemap.setBuildingsFaded(closed);

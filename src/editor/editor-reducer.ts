@@ -23,10 +23,13 @@ export interface EditorState {
   roads: readonly RoadState[];
   /** A short message for something the editor refused to do (for example a third road edge). */
   notice: string | null;
+  /** Where the pointer is while the ring is still open, for the rubber-band preview line. Null once closed or when it leaves the map. */
+  cursor: LngLat | null;
 }
 
 export type EditorEvent =
   | { type: 'addVertex'; point: LngLat }
+  | { type: 'pointerMove'; point: LngLat | null }
   | { type: 'closePlot' }
   | { type: 'cancelDrawing' }
   | { type: 'moveVertex'; index: number; point: LngLat }
@@ -34,7 +37,7 @@ export type EditorEvent =
   | { type: 'setRoadWidthText'; edgeIndex: number; text: string }
   | { type: 'clearPlot' };
 
-export const INITIAL_EDITOR_STATE: EditorState = { vertices: [], closed: false, roads: [], notice: null };
+export const INITIAL_EDITOR_STATE: EditorState = { vertices: [], closed: false, roads: [], notice: null, cursor: null };
 
 function sameLngLat(a: LngLat, b: LngLat): boolean {
   return a[0] === b[0] && a[1] === b[1];
@@ -56,12 +59,19 @@ export function editorReducer(state: EditorState, event: EditorEvent): EditorSta
       return { ...state, vertices: [...state.vertices, event.point], notice: null };
     }
 
+    case 'pointerMove': {
+      // Only an open ring with at least one corner has a line to follow the pointer.
+      const point = state.closed || state.vertices.length === 0 || (event.point && !validPoint(event.point)) ? null : event.point;
+      const same = point === state.cursor || (point !== null && state.cursor !== null && sameLngLat(point, state.cursor));
+      return same ? state : { ...state, cursor: point };
+    }
+
     case 'closePlot': {
       if (state.closed) return state;
       if (state.vertices.length < MIN_VERTICES) {
         return { ...state, notice: `A plot needs at least ${MIN_VERTICES} points before it can be closed.` };
       }
-      return { ...state, closed: true, notice: null };
+      return { ...state, closed: true, notice: null, cursor: null };
     }
 
     case 'cancelDrawing':

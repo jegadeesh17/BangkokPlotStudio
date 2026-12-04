@@ -12,6 +12,7 @@ const PORT = 4180;
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const BASE = `http://localhost:${PORT}/`;
 const SHOT = process.env.SCREENSHOT_PATH ?? join(tmpdir(), 'plot-studio.png');
+const SHOT_HINT = join(tmpdir(), 'plot-studio-closing-hint.png');
 const SHOT_MOBILE = join(tmpdir(), 'plot-studio-mobile.png');
 const CENTRE = [100.5635, 13.7295];
 const LOAD_TIMEOUT_MS = 60_000;
@@ -97,6 +98,45 @@ const settle = (page) =>
       }),
   );
 
+// Counts real buildings that touch the plot ring: `source` straight from the loaded tiles, `rendered` as the building layer
+// still draws them. The ring is plain longitude/latitude, which is accurate enough at plot scale for a touch test.
+const buildingsTouching = (page, ring) =>
+  page.evaluate(
+    ({ ring }) => {
+      const { map } = window.__plotStudio;
+      const id = ['building-3d', 'buildings-3d'].find((layerId) => map.getLayer(layerId));
+      if (!id) return { layer: null, source: 0, rendered: 0 };
+      const { source, sourceLayer } = map.getLayer(id);
+      const inside = (p, poly) => {
+        let hit = false;
+        for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+          const [xi, yi] = poly[i];
+          const [xj, yj] = poly[j];
+          if (yi > p[1] !== yj > p[1] && p[0] < ((xj - xi) * (p[1] - yi)) / (yj - yi) + xi) hit = !hit;
+        }
+        return hit;
+      };
+      const cross = (a, b, c, d) => {
+        const o = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+        return o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0;
+      };
+      const ringsOf = (g) => (g.type === 'Polygon' ? [g.coordinates[0]] : g.type === 'MultiPolygon' ? g.coordinates.map((p) => p[0]) : []);
+      const touches = (feature) =>
+        ringsOf(feature.geometry).some((other) => {
+          if (other.some((p) => inside(p, ring)) || ring.some((p) => inside(p, other))) return true;
+          for (let i = 0; i < other.length - 1; i++)
+            for (let j = 0; j < ring.length; j++) if (cross(other[i], other[i + 1], ring[j], ring[(j + 1) % ring.length])) return true;
+          return false;
+        });
+      return {
+        layer: id,
+        source: map.querySourceFeatures(source, { sourceLayer }).filter(touches).length,
+        rendered: map.queryRenderedFeatures({ layers: [id] }).filter(touches).length,
+      };
+    },
+    { ring },
+  );
+
 const panelText = (page) => page.locator('#panel').innerText();
 
 async function main() {
@@ -138,6 +178,13 @@ async function main() {
     check((await page.locator('.design').count()) === 2, 'two design cards with checklists');
     check((await page.locator('.design .check').count()) > 4, 'checklists have lines with pass or fail');
     check((await page.locator('.road-row input').count()) === 1, 'a road-width input is shown for the chosen edge (AC-09)');
+
+    // Real buildings under the plot are hidden while it is drawn (AC-26) and that follows a vertex move (AC-37).
+    const underP1 = await buildingsTouching(page, P1);
+    check(underP1.layer !== null, 'the style has a 3D building layer to cut');
+    check(underP1.source > 0, `P1 sits over real buildings in the map data (${underP1.source} touching)`);
+    await page.waitForFunction(() => window.__plotStudio.map.loaded(), null, { timeout: 15_000 });
+    check((await buildingsTouching(page, P1)).rendered === 0, 'no real building is drawn inside the closed plot (AC-26)');
     await page.screenshot({ path: SHOT });
     console.log(`screenshot: ${SHOT}`);
 
@@ -145,6 +192,8 @@ async function main() {
     await page.click('[data-action="show-B"]');
     check((await page.locator('[data-action="show-B"]').getAttribute('aria-pressed')) === 'true', 'the design toggle switches to Design B');
     await page.fill('.road-row input', 'abc');
+    // The panel redraws on the next animation frame, so wait for the message instead of reading it at once.
+    await page.waitForSelector('.field-error', { timeout: 5_000 });
     check((await page.locator('.field-error').innerText()).length > 0, 'a bad road width shows a message (AC-10)');
     check((await page.locator('.design').count()) === 2, 'previous results stay while the width is invalid (AC-10)');
     await page.fill('.road-row input', '12');
@@ -157,10 +206,18 @@ async function main() {
     );
     await page.waitForFunction((b) => document.querySelector('#panel').innerText !== b, before, { timeout: 10_000 });
     check(true, 'moving a vertex updates the panel (AC-37)');
+    const P1_MOVED = [P1[0], P1[1], metresToLngLat([30, 25]), P1[3]];
+    await page.waitForFunction(() => window.__plotStudio.map.loaded(), null, { timeout: 15_000 });
+    await page.waitForTimeout(500);
+    check((await buildingsTouching(page, P1_MOVED)).rendered === 0, 'buildings are cut again for the moved plot outline (AC-37)');
 
     // Real mouse clicks: clear, then draw four corners, close on the first, click an edge, type a width.
     await page.click('[data-action="clear"]');
     await page.waitForFunction(() => document.querySelector('#panel')?.innerText.includes('Draw your plot'), null, { timeout: 10_000 });
+    await page.waitForFunction(() => window.__plotStudio.map.loaded(), null, { timeout: 15_000 });
+    await page.waitForTimeout(500);
+    const afterClear = await buildingsTouching(page, P1);
+    check(afterClear.rendered > 0, `the buildings return after the plot is cleared (${afterClear.rendered} drawn)`);
     const corners = await page.evaluate(
       ({ points }) => {
         const { map } = window.__plotStudio;
@@ -174,7 +231,70 @@ async function main() {
       await page.mouse.click(...at(corner));
       await page.waitForTimeout(150);
     }
+    // While the ring is open a dashed line follows the pointer, and a hint marks the first corner when a click would close it.
+    // deck.gl draws into the map canvas, so these are checked on screenshot pixels: what changes, and the colours that appear.
+    const shotOf = (clip) => page.screenshot({ clip });
+    const pixels = (shots, colour, tolerance) =>
+      page.evaluate(
+        async ({ shots, colour, tolerance }) => {
+          const counts = [];
+          for (const b64 of shots) {
+            const img = new Image();
+            img.src = `data:image/png;base64,${b64}`;
+            await img.decode();
+            const canvas = new OffscreenCanvas(img.width, img.height);
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0);
+            const { data } = ctx.getImageData(0, 0, img.width, img.height);
+            let n = 0;
+            for (let i = 0; i < data.length; i += 4)
+              if (Math.abs(data[i] - colour[0]) <= tolerance && Math.abs(data[i + 1] - colour[1]) <= tolerance && Math.abs(data[i + 2] - colour[2]) <= tolerance) n++;
+            counts.push(n);
+          }
+          return counts;
+        },
+        { shots: shots.map((b) => b.toString('base64')), colour, tolerance },
+      );
+    const around = (p, pad) => {
+      const [x, y] = at(p);
+      return { x: Math.max(0, x - pad), y: Math.max(0, y - pad), width: pad * 2, height: pad * 2 };
+    };
+    const lineArea = (() => {
+      const [x1, y1] = at(corners[3]);
+      const [x2, y2] = at(corners[0]);
+      const x = Math.max(0, Math.min(x1, x2) - 20);
+      const y = Math.max(0, Math.min(y1, y2) - 20);
+      return { x, y, width: Math.abs(x1 - x2) + 40, height: Math.abs(y1 - y2) + 40 };
+    })();
+    const corner0Area = { x: Math.max(0, at(corners[0])[0] - 30), y: Math.max(0, at(corners[0])[1] - 50), width: 200, height: 90 };
+    const NAVY = [30, 41, 59];
+    const YELLOW = [250, 204, 21];
+    await page.mouse.move(...at(corners[3]));
+    await page.waitForTimeout(400);
+    const lineBefore = await shotOf(lineArea);
+    const ringBefore = await shotOf(corner0Area);
+    const [navyBefore] = await pixels([ringBefore], NAVY, 12);
+    const [yellowBefore] = await pixels([ringBefore], YELLOW, 14);
+    const towardsCentre = { x: (corners[0].x + corners[2].x) / 2, y: (corners[0].y + corners[2].y) / 2 };
+    await page.mouse.move(...at(towardsCentre), { steps: 4 });
+    await page.waitForTimeout(400);
+    const lineAfter = await shotOf(lineArea);
+    const [whiteBefore, whiteAfter] = await pixels([lineBefore, lineAfter], [255, 255, 255], 0);
+    check(whiteAfter - whiteBefore > 30, `a dashed preview line follows the pointer while the plot is open (+${whiteAfter - whiteBefore} white pixels)`);
+    await page.mouse.move(...at(corners[0]), { steps: 6 });
+    await page.waitForTimeout(400);
+    const ringAfter = await shotOf(corner0Area);
+    const [navyAfter] = await pixels([ringAfter], NAVY, 12);
+    const [yellowAfter] = await pixels([ringAfter], YELLOW, 14);
+    check(yellowAfter - yellowBefore > 30, `the first corner is ringed when a click would close the plot (+${yellowAfter - yellowBefore} ring pixels)`);
+    check(navyAfter - navyBefore > 300, `the closing hint carries a label (+${navyAfter - navyBefore} label pixels)`);
+    await page.screenshot({ path: SHOT_HINT });
+    console.log(`screenshot: ${SHOT_HINT}`);
     await page.mouse.click(...at(corners[0]));
+    await page.mouse.move(...at(towardsCentre), { steps: 4 });
+    await page.waitForTimeout(400);
+    const [yellowClosed] = await pixels([await shotOf(corner0Area)], YELLOW, 14);
+    check(yellowClosed <= yellowBefore + 5, 'the preview and hint are gone once the plot is closed');
     await page.waitForFunction(() => document.querySelector('#panel')?.innerText.includes('Click the plot edge that faces the road'), null, { timeout: 10_000 });
     check(true, 'clicking the map draws a plot and clicking the first corner closes it');
     const mid = { x: (corners[0].x + corners[1].x) / 2, y: (corners[0].y + corners[1].y) / 2 };

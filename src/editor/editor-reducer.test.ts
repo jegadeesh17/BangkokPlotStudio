@@ -75,6 +75,42 @@ describe('drawing', () => {
   });
 });
 
+describe('pointer preview while drawing', () => {
+  const twoCorners: EditorEvent[] = SQUARE.slice(0, 2).map((point): EditorEvent => ({ type: 'addVertex', point }));
+  const cursor: LngLat = [100.5005, 13.7005];
+
+  it('keeps the pointer position once there is a corner to draw from', () => {
+    expect(run([...twoCorners, { type: 'pointerMove', point: cursor }]).cursor).toEqual(cursor);
+  });
+
+  it('ignores the pointer before the first corner exists', () => {
+    expect(run([{ type: 'pointerMove', point: cursor }])).toBe(INITIAL_EDITOR_STATE);
+  });
+
+  it('returns the same state when the pointer has not moved', () => {
+    const moved = run([...twoCorners, { type: 'pointerMove', point: cursor }]);
+    expect(editorReducer(moved, { type: 'pointerMove', point: [cursor[0], cursor[1]] })).toBe(moved);
+  });
+
+  it('forgets the pointer when it leaves the map and rejects an invalid position', () => {
+    const moved = run([...twoCorners, { type: 'pointerMove', point: cursor }]);
+    expect(editorReducer(moved, { type: 'pointerMove', point: null }).cursor).toBeNull();
+    expect(editorReducer(moved, { type: 'pointerMove', point: [Number.NaN, 13.7] }).cursor).toBeNull();
+  });
+
+  it('clears the pointer when the plot closes, on Escape and on Clear plot', () => {
+    const moved = run([...twoCorners, { type: 'addVertex', point: SQUARE[2] }, { type: 'pointerMove', point: cursor }]);
+    expect(editorReducer(moved, { type: 'closePlot' }).cursor).toBeNull();
+    expect(editorReducer(moved, { type: 'cancelDrawing' }).cursor).toBeNull();
+    expect(editorReducer(moved, { type: 'clearPlot' }).cursor).toBeNull();
+  });
+
+  it('does not track the pointer once the plot is closed', () => {
+    const closed = run(drawSquare);
+    expect(editorReducer(closed, { type: 'pointerMove', point: cursor })).toBe(closed);
+  });
+});
+
 describe('editing a closed plot', () => {
   it('moves one vertex and leaves the others alone', () => {
     const state = run([...drawSquare, { type: 'moveVertex', index: 2, point: [100.502, 13.702] }]);

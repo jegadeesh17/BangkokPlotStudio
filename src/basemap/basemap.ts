@@ -1,6 +1,8 @@
 // MapLibre map over OpenFreeMap. Hides the style's layer ids and the building restyle.
 import { Map as MaplibreMap, NavigationControl } from 'maplibre-gl';
+import type { FilterSpecification } from 'maplibre-gl';
 import { ATTRIBUTION, MAP_SETTINGS } from '../config';
+import type { LngLat } from '../rules';
 
 // 3D building layer that ships in the OpenFreeMap "liberty" style, and the id of our fallback if it ever goes away.
 const STYLE_BUILDING_LAYER_ID = 'building-3d';
@@ -15,6 +17,19 @@ export interface Basemap {
   map: MaplibreMap;
   /** Light grey, mostly transparent buildings so the plot's volumes read first. */
   setBuildingsFaded(faded: boolean): void;
+  /**
+   * Hides every real building that touches the plot, so the design is not drawn through an existing tower.
+   * Pass the plot ring while it is closed and null otherwise; safe to call on every frame of a drag.
+   */
+  setPlotMask(ring: readonly LngLat[] | null): void;
+}
+
+// MapLibre's `within` only tests points and lines, so it can never match a building polygon. `distance` accepts polygons
+// and is 0 when the two shapes touch or overlap, which hides the whole building rather than leaving a stub inside the plot.
+function plotMaskFilter(ring: readonly LngLat[]): FilterSpecification {
+  const polygon = { type: 'Polygon', coordinates: [[...ring, ring[0]]] };
+  // Negated "<= 0" so a feature with no measurable distance stays visible instead of vanishing.
+  return ['!', ['<=', ['distance', polygon], 0]] as unknown as FilterSpecification;
 }
 
 export function createBasemap(container: string | HTMLElement): Basemap {
@@ -34,6 +49,21 @@ export function createBasemap(container: string | HTMLElement): Basemap {
     if (map.getLayer(STYLE_BUILDING_LAYER_ID)) return STYLE_BUILDING_LAYER_ID;
     if (map.getLayer(FALLBACK_BUILDING_LAYER_ID)) return FALLBACK_BUILDING_LAYER_ID;
     return null;
+  };
+
+  // The style's own filter on the building layer, kept so the plot mask adds to it instead of replacing it.
+  let baseFilter: FilterSpecification | null | undefined;
+  let plotRing: readonly LngLat[] | null = null;
+
+  const applyMask = (): void => {
+    const id = buildingLayerId();
+    if (!id || baseFilter === undefined) return;
+    if (!plotRing || plotRing.length < 3) {
+      map.setFilter(id, baseFilter ?? null);
+      return;
+    }
+    const mask = plotMaskFilter(plotRing);
+    map.setFilter(id, baseFilter ? (['all', baseFilter, mask] as unknown as FilterSpecification) : mask);
   };
 
   const applyFade = (): void => {
@@ -64,7 +94,10 @@ export function createBasemap(container: string | HTMLElement): Basemap {
         },
       });
     }
+    const id = buildingLayerId();
+    baseFilter = id ? (map.getFilter(id) ?? null) : undefined;
     applyFade();
+    applyMask();
   });
 
   return {
@@ -72,6 +105,10 @@ export function createBasemap(container: string | HTMLElement): Basemap {
     setBuildingsFaded(next: boolean) {
       faded = next;
       if (map.isStyleLoaded() || map.loaded()) applyFade();
+    },
+    setPlotMask(ring) {
+      plotRing = ring;
+      applyMask();
     },
   };
 }

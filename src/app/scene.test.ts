@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { EvaluateResult } from '../rules';
+import type { EvaluateResult, LngLat } from '../rules';
 import { FIXTURE_INPUT, FIXTURE_RESULT } from '../rules/fixture';
 import { RecordingRenderer } from '../render/recording-renderer';
 import { buildScene } from './scene';
@@ -83,6 +83,42 @@ describe('buildScene', () => {
       regimes: { ...FIXTURE_RESULT.regimes, A: { ...FIXTURE_RESULT.regimes.A, envelope: { ...FIXTURE_RESULT.regimes.A.envelope, buildable: false } } },
     };
     expect(buildScene(stateAfter(withRoad), unbuildable).setbackOutline).toBeNull();
+  });
+});
+
+describe('buildScene rubber-band preview', () => {
+  const cursor: LngLat = [FIXTURE_INPUT.plot[2][0] + 0.0001, FIXTURE_INPUT.plot[2][1] + 0.0001];
+  const drawing = (corners: number): AppAction[] => [
+    ...FIXTURE_INPUT.plot.slice(0, corners).map((point): AppAction => ({ type: 'addVertex', point })),
+    { type: 'pointerMove', point: cursor },
+  ];
+
+  it('draws a line from the last corner to the pointer while drawing', () => {
+    const scene = buildScene(stateAfter(drawing(3)), null);
+    expect(scene.preview).toEqual({ path: [FIXTURE_INPUT.plot[2], cursor], closeHint: null });
+  });
+
+  it('draws no preview before the first corner, once the pointer has left, or on a zero-length line', () => {
+    expect(buildScene(stateAfter([{ type: 'pointerMove', point: cursor }]), null).preview).toBeUndefined();
+    expect(buildScene(stateAfter([...drawing(2), { type: 'pointerMove', point: null }]), null).preview).toBeUndefined();
+    const onLastCorner: AppAction[] = [...drawing(2), { type: 'pointerMove', point: FIXTURE_INPUT.plot[1] }];
+    expect(buildScene(stateAfter(onLastCorner), null).preview).toBeUndefined();
+  });
+
+  it('shows the closing hint and snaps to the first corner only while the pointer is over it', () => {
+    const over = appReducer(stateAfter(drawing(3)), { type: 'hover', target: { kind: 'vertex', index: 0 } });
+    expect(buildScene(over, null).preview).toEqual({ path: [FIXTURE_INPUT.plot[2], FIXTURE_INPUT.plot[0]], closeHint: FIXTURE_INPUT.plot[0] });
+    const overLast = appReducer(stateAfter(drawing(3)), { type: 'hover', target: { kind: 'vertex', index: 2 } });
+    expect(buildScene(overLast, null).preview?.closeHint).toBeNull();
+  });
+
+  it('offers no closing hint with fewer than three corners, because a click would not close the plot', () => {
+    const over = appReducer(stateAfter(drawing(2)), { type: 'hover', target: { kind: 'vertex', index: 0 } });
+    expect(buildScene(over, null).preview?.closeHint).toBeNull();
+  });
+
+  it('draws no preview after the plot closes', () => {
+    expect(buildScene(stateAfter([...drawing(4), { type: 'closePlot' }]), null).preview).toBeUndefined();
   });
 });
 
