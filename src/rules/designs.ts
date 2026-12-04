@@ -6,13 +6,10 @@ import { stepStartDistanceM } from './envelope';
 import type { EnvelopeGeometry, PlanContext } from './envelope';
 import {
   A_MAX_FLOOR_AREA_M2,
-  B_MIN_FRONTAGE_M,
-  B_MIN_ROAD_M,
   B_NARROW_ROAD_FAR_CAP_M2,
-  B_WIDE_ROAD_M,
   FAR_LIMIT,
-  OPEN_SPACE_FLOOR_RATIO,
-  OPEN_SPACE_SITE_RATIO,
+  qualifiesForTower,
+  requiredOpenSpaceM2,
 } from './regulations';
 import type { ValidRoad } from './validate';
 
@@ -26,8 +23,6 @@ export const SLIM_PLATE_MAX_M2 = 1500;
 
 /** Search slack: millimetre rounding in the final geometry can cost up to 1 m2 in total. */
 const SEARCH_SLACK_M2 = 1;
-/** A road side counts as 12 m long within 1 cm, so a side drawn at 12 m is not lost to rounding in the projection. */
-export const FRONTAGE_TOLERANCE_M = 0.01;
 const PLATE_SEARCH_ITERATIONS = 8;
 const TOWER_SEARCH_ITERATIONS = 10;
 /** Floor-area target for Design A when sizing its footprint cap: just under its 10,000 m2 limit. */
@@ -50,7 +45,7 @@ export interface DesignDraft {
 
 /** Footprint cap: the plot less the open space the target floor area requires. */
 export function footprintCapM2(plotAreaM2: number, targetFloorAreaM2: number): number {
-  return plotAreaM2 - Math.max(OPEN_SPACE_SITE_RATIO * plotAreaM2, OPEN_SPACE_FLOOR_RATIO * targetFloorAreaM2);
+  return plotAreaM2 - requiredOpenSpaceM2(plotAreaM2, targetFloorAreaM2);
 }
 
 /** The whole-m2 floor area a limit allows, with 1 cm2 of tolerance for the longitude/latitude round trip of a plot. */
@@ -67,7 +62,7 @@ export function slimPlateAreaM2(allowedM2: number): number {
 export function bestQualifyingRoad(roads: readonly ValidRoad[]): ValidRoad | null {
   let best: ValidRoad | null = null;
   for (const road of roads) {
-    if (road.lengthM >= B_MIN_FRONTAGE_M - FRONTAGE_TOLERANCE_M && road.widthM >= B_MIN_ROAD_M && (!best || road.widthM > best.widthM)) best = road;
+    if (qualifiesForTower(road) && (!best || road.widthM > best.widthM)) best = road;
   }
   return best;
 }
@@ -76,7 +71,7 @@ export function bestQualifyingRoad(roads: readonly ValidRoad[]): ValidRoad | nul
 export function towerTarget(plotAreaM2: number, roads: readonly ValidRoad[]): { targetM2: number; capped: boolean } {
   const far = FAR_LIMIT * plotAreaM2;
   const best = bestQualifyingRoad(roads);
-  if (best && best.widthM < B_WIDE_ROAD_M && far > B_NARROW_ROAD_FAR_CAP_M2) {
+  if (best && far > B_NARROW_ROAD_FAR_CAP_M2 && !qualifiesForTower(best, far)) {
     return { targetM2: B_NARROW_ROAD_FAR_CAP_M2, capped: true };
   }
   return { targetM2: far, capped: false };
@@ -138,7 +133,7 @@ function stackAreas(ctx: PlanContext, plate: Shape, stepCount: number): number[]
   const areas: number[] = [];
   for (let k = 1; k <= stepCount; k++) {
     const a = pathsAreaAbove(plate, line, stepStartDistanceM(k, w));
-    if (Math.round(a) < MIN_FLOOR_PLATE_M2) break;
+    if (Math.floor(a) < MIN_FLOOR_PLATE_M2) break;
     areas.push(a);
   }
   return areas;
@@ -170,36 +165,30 @@ export function generateDesignA(ctx: PlanContext, env: EnvelopeGeometry): Design
   const allowed = Math.min(footprintCapM2(ctx.plotAreaM2, target), ground.areaM2);
   const plate = plateForArea(ctx, ground.footprint, allowed).shape;
   const floors: FloorDraft[] = [];
-  let total = 0;
+  let measured = 0;
   for (let k = 1; k <= maxStepCount(env); k++) {
     const shape = floorShape(ctx, plate, k);
-    const areaM2 = Math.round(ctx.ops.area(shape));
-    if (areaM2 < MIN_FLOOR_PLATE_M2 || total + areaM2 >= A_MAX_FLOOR_AREA_M2) break;
+    const area = ctx.ops.area(shape);
+    const areaM2 = Math.floor(area);
+    if (areaM2 < MIN_FLOOR_PLATE_M2 || measured + area >= A_MAX_FLOOR_AREA_M2) break;
     floors.push({ level: k, shape, areaM2 });
-    total += areaM2;
+    measured += area;
   }
   return { id: 'A', floors, targetFloorAreaM2: target, notes: [] };
 }
 
-/** Design B: a slim plate stacked to the target floor area, the top floor trimmed to hit it exactly. */
+/** Design B: a slim plate stacked to the target floor area, the top floor trimmed to hit it (never above it). */
 export function generateDesignB(ctx: PlanContext, env: EnvelopeGeometry): DesignDraft {
   const { targetM2, capped } = towerTarget(ctx.plotAreaM2, ctx.roads);
   const target = floorAreaLimit(targetM2);
-  const notes: string[] = [];
-  if (capped) {
-    notes.push(`Road width capped floor area at ${B_NARROW_ROAD_FAR_CAP_M2.toLocaleString('en-US')} m².`);
-  }
   const ground = env.steps[0];
   if (!ground) return EMPTY_DRAFT('B', target, ['No buildable area after setbacks.']);
 
   const stepCount = maxStepCount(env);
   const allowed = Math.min(footprintCapM2(ctx.plotAreaM2, target), ground.areaM2);
   const base = ground.footprint;
-  // Floor areas are rounded to whole m2 one by one, which can cost up to half a square metre per floor.
-  const reachable = (plate: Shape): number => {
-    const areas = stackAreas(ctx, plate, stepCount);
-    return sum(areas) - 0.5 * areas.length;
-  };
+  // The measured (unrounded) floor area the plate stacks to; the drawn geometry is what the limits apply to.
+  const reachable = (plate: Shape): number => sum(stackAreas(ctx, plate, stepCount));
 
   const slim = plateForArea(ctx, base, slimPlateAreaM2(allowed));
   let plate = slim.shape;
@@ -226,44 +215,78 @@ export function generateDesignB(ctx: PlanContext, env: EnvelopeGeometry): Design
       }
     }
   }
-  const floors = stackToTarget(ctx, plate, stepCount, target);
-  if (limited && floors.reduce((s, f) => s + f.areaM2, 0) < target) {
-    const reached = floors.reduce((s, f) => s + f.areaM2, 0);
+  const { floors, droppedTop } = stackToTarget(ctx, plate, stepCount, Math.min(target, targetM2));
+  // A design with no floors has nothing to explain: its checklist and the too-small flag say why.
+  if (floors.length === 0) return { id: 'B', floors, targetFloorAreaM2: target, notes: [] };
+
+  const notes: string[] = [];
+  if (capped) {
+    notes.push(`Road width capped floor area at ${B_NARROW_ROAD_FAR_CAP_M2.toLocaleString('en-US')} m².`);
+  }
+  const reached = floors.reduce((s, f) => s + f.areaM2, 0);
+  if (limited && reached < target) {
     notes.push(
       `The height plane, the setbacks and the ${MIN_FLOOR_PLATE_M2} m² minimum floor limit this tower to ${reached.toLocaleString('en-US')} m² of floor area, below the ${target.toLocaleString('en-US')} m² the rules would allow.`,
+    );
+  } else if (droppedTop && reached < target) {
+    notes.push(
+      `The top floor was dropped because trimming it to fit would leave it under the ${MIN_FLOOR_PLATE_M2} m² minimum, so the tower has ${reached.toLocaleString('en-US')} m² of floor area, below the ${target.toLocaleString('en-US')} m² the rules would allow.`,
     );
   }
   return { id: 'B', floors, targetFloorAreaM2: target, notes };
 }
 
+/** Measured area kept clear of the limit when trimming, so millimetre snapping of the cut cannot push the total over it. */
+const TRIM_AIM_MARGIN_M2 = 0.05;
+/** Excess within this of the aim is left alone: it is the snapping error of the cut, and the aim margin covers it. */
+const TRIM_SNAP_M2 = 0.04;
+const TRIM_RETRIES = 4;
+
 /**
- * Stacks whole floors (each at least 400 m2) until the running total reaches the target, then trims the excess from the
- * road side, top floor first and downwards, never taking a floor under 400 m2. A floor never overhangs the one below it:
- * a lower floor is only trimmed once every floor above it is at the minimum.
+ * Stacks whole floors (each at least 400 m2) until the measured running total reaches the limit, then trims the excess
+ * from the road side, top floor first and downwards, never taking a floor under 400 m2. A floor never overhangs the
+ * one below it: a lower floor is only trimmed once every floor above it is at the minimum. The limit applies to the
+ * measured areas of the drawn shapes; each floor is displayed rounded down, so the displayed total never exceeds them.
  */
-function stackToTarget(ctx: PlanContext, plate: Shape, stepCount: number, target: number): FloorDraft[] {
-  const floors: FloorDraft[] = [];
+function stackToTarget(
+  ctx: PlanContext,
+  plate: Shape,
+  stepCount: number,
+  limitM2: number,
+): { floors: FloorDraft[]; droppedTop: boolean } {
+  const aim = limitM2 - TRIM_AIM_MARGIN_M2;
+  const stack: { level: number; shape: Shape; area: number }[] = [];
   let total = 0;
-  for (let k = 1; k <= stepCount && total < target; k++) {
+  for (let k = 1; k <= stepCount && total < aim; k++) {
     const shape = floorShape(ctx, plate, k);
-    const areaM2 = Math.round(ctx.ops.area(shape));
-    if (areaM2 < MIN_FLOOR_PLATE_M2) break;
-    floors.push({ level: k, shape, areaM2 });
-    total += areaM2;
+    const area = ctx.ops.area(shape);
+    if (Math.floor(area) < MIN_FLOOR_PLATE_M2) break;
+    stack.push({ level: k, shape, area });
+    total += area;
   }
-  let excess = total - target;
-  for (let i = floors.length - 1; i >= 0 && excess > 0; i--) {
-    const floor = floors[i]!;
-    const cut = Math.min(excess, floor.areaM2 - MIN_FLOOR_PLATE_M2);
-    if (cut <= 0) continue;
-    const shape = trimFromRoadSide(ctx, floor.shape, floor.areaM2 - cut);
-    const areaM2 = Math.round(ctx.ops.area(shape));
-    excess -= floor.areaM2 - areaM2;
-    floors[i] = { level: floor.level, shape, areaM2 };
+  let excess = total - aim;
+  for (let i = stack.length - 1; i >= 0 && excess > TRIM_SNAP_M2; i--) {
+    // Snapping a long cut to the millimetre grid can miss by more than the margin: re-measure and cut again if so.
+    for (let attempt = 0; attempt < TRIM_RETRIES && excess > TRIM_SNAP_M2; attempt++) {
+      const floor = stack[i]!;
+      // Keep a hair over the minimum so snapping cannot take the displayed area under it.
+      const cut = Math.min(excess, floor.area - MIN_FLOOR_PLATE_M2 - TRIM_AIM_MARGIN_M2);
+      if (cut <= 0) break;
+      const shape = trimFromRoadSide(ctx, floor.shape, floor.area - cut);
+      const area = ctx.ops.area(shape);
+      excess -= floor.area - area;
+      total += area - floor.area;
+      stack[i] = { level: floor.level, shape, area };
+    }
   }
-  // Only reachable when every floor is already at the minimum: drop the top floor, which lands below the target.
-  if (excess > 0) floors.pop();
-  return floors;
+  // Only reachable when every floor is already at the minimum: drop top floors until the total is within the limit.
+  let droppedTop = false;
+  while (stack.length > 0 && total > limitM2) {
+    total -= stack.pop()!.area;
+    droppedTop = true;
+  }
+  const floors = stack.map((f) => ({ level: f.level, shape: f.shape, areaM2: Math.floor(f.area) }));
+  return { floors, droppedTop };
 }
 
 /** Cuts the part of `shape` nearest the governing road away until `areaM2` square metres remain. */

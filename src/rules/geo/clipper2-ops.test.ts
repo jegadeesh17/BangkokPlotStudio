@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { clipper2Ops as ops } from './clipper2-ops';
 import type { XY } from './local-plane';
+import { segmentSegmentDistance } from './kernel';
 
 const rect = (x0: number, y0: number, x1: number, y1: number): XY[] => [
   { x: x0, y: y0 },
@@ -76,5 +77,29 @@ describe('clipper2 adapter', () => {
       { x: 0, y: 10 },
     ];
     expect(ops.erode(ops.fromRing(dumbbell), 2.5)).toHaveLength(2);
+  });
+
+  // Smallest distance between the result's outline and the original outline.
+  const gap = (inner: readonly (readonly XY[])[], outer: readonly (readonly XY[])[]): number => {
+    let best = Infinity;
+    for (const a of inner) for (let i = 0; i < a.length; i++) for (const b of outer) for (let j = 0; j < b.length; j++) {
+      best = Math.min(best, segmentSegmentDistance(a[i]!, a[(i + 1) % a.length]!, b[j]!, b[(j + 1) % b.length]!));
+    }
+    return best;
+  };
+
+  it('erodes very sharp corners by the full distance (a 2 degree wedge and a thin triangle)', () => {
+    const t2 = Math.tan((2 * Math.PI) / 180);
+    const wedge = ops.fromRing([{ x: 0, y: 0 }, { x: 400, y: 400 * t2 }, { x: 400, y: 0 }]);
+    const triangle = ops.fromRing([
+      { x: 20.85, y: 26.36 },
+      { x: 612.42, y: 90.26 },
+      { x: -279.12, y: -41.33 },
+    ]);
+    for (const [shape, t] of [[wedge, 3], [triangle, 3], [triangle, 6]] as const) {
+      const eroded = ops.erode(shape, t);
+      expect(ops.area(eroded)).toBeGreaterThan(0);
+      expect(gap(eroded, shape)).toBeGreaterThanOrEqual(t - 0.0005);
+    }
   });
 });

@@ -6,7 +6,9 @@ import {
   buildRuleLines,
   buildingLineM,
   heightPlaneLimitM,
+  qualifiesForTower,
   requiredOpenSpaceM2,
+  requiredTowerRoadWidthM,
 } from './regulations';
 import { footprintCapM2, slimPlateAreaM2 } from './designs';
 
@@ -97,5 +99,23 @@ describe('rule lines (AC-13, AC-21)', () => {
   it('leaves the road-dependent value empty until a road is chosen, and uses the largest line for several roads', () => {
     expect(buildRuleLines(2000, []).find((l) => l.id === 'building-line')!.valueForPlot).toBeNull();
     expect(buildRuleLines(2000, [8, 16]).find((l) => l.id === 'building-line')!.valueForPlot).toBe(2);
+  });
+});
+
+describe('tower access rule (AC-34, AC-35, AC-36)', () => {
+  it('needs a 10 m road up to 30,000 m2 and an 18 m road above it', () => {
+    expect(requiredTowerRoadWidthM(30000)).toBe(10);
+    expect(requiredTowerRoadWidthM(30001)).toBe(18);
+  });
+  it('needs a 12 m side (within 1 cm) on a wide enough road', () => {
+    expect(qualifiesForTower({ widthM: 10, lengthM: 12 })).toBe(true);
+    expect(qualifiesForTower({ widthM: 10, lengthM: 11.995 })).toBe(true);
+    expect(qualifiesForTower({ widthM: 10, lengthM: 11.9 })).toBe(false);
+    expect(qualifiesForTower({ widthM: 9.9, lengthM: 40 })).toBe(false);
+    expect(qualifiesForTower({ widthM: 12, lengthM: 40 }, 40000)).toBe(false);
+    expect(qualifiesForTower({ widthM: 18, lengthM: 40 }, 40000)).toBe(true);
+  });
+  it('the footprint cap uses the same open-space rule as the checklist', () => {
+    expect(footprintCapM2(2000, 16000)).toBe(2000 - requiredOpenSpaceM2(2000, 16000));
   });
 });

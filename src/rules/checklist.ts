@@ -5,21 +5,21 @@ import type { XY } from './geo/local-plane';
 import { shapeToMultiPolygon } from './geo/polygon-ops';
 import type { Shape } from './geo/polygon-ops';
 import type { DesignDraft } from './designs';
-import { FRONTAGE_TOLERANCE_M, MIN_FLOOR_PLATE_M2, floorAreaLimit } from './designs';
+import { MIN_FLOOR_PLATE_M2, floorAreaLimit } from './designs';
 import type { EnvelopeGeometry, PlanContext } from './envelope';
 import {
   A_MAX_FLOOR_AREA_M2,
   A_MAX_HEIGHT_M,
   B_MIN_FRONTAGE_M,
-  B_MIN_ROAD_M,
-  B_NARROW_ROAD_FAR_CAP_M2,
-  B_WIDE_ROAD_M,
   FAR_LIMIT,
   FLOOR_HEIGHT_M,
   OPEN_SPACE_MAX_STRUCTURE_HEIGHT_M,
   PERMEABLE_SHARE,
+  hasTowerFrontage,
   heightPlaneLimitM,
+  qualifiesForTower,
   requiredOpenSpaceM2,
+  requiredTowerRoadWidthM,
 } from './regulations';
 import type { CheckLine, Design, Floor } from './types';
 import type { LocalPlane } from './geo/local-plane';
@@ -46,16 +46,19 @@ function plotEdge(ctx: PlanContext, ringEdge: number): [XY, XY] {
   return [ctx.ring[ringEdge]!, ctx.ring[(ringEdge + 1) % ctx.ring.length]!];
 }
 
-/** Largest amount by which any floor's top rises above the governing height plane (0 or less when it complies). */
-function heightPlaneExcessM(ctx: PlanContext, floors: DesignDraft['floors']): number {
+/**
+ * Smallest room any floor's top leaves under the governing height plane, in metres: positive when every floor is under
+ * the limit, negative when one rises above it. Never negative zero.
+ */
+function heightPlaneMarginM(ctx: PlanContext, floors: DesignDraft['floors']): number {
   const w = ctx.governing.widthM;
-  let worst = -Infinity;
+  let margin = Infinity;
   for (const floor of floors) {
     const range = distanceRange(floor.shape, ctx.governing.line);
     if (!range) continue;
-    worst = Math.max(worst, FLOOR_HEIGHT_M * floor.level - heightPlaneLimitM(w, range.min));
+    margin = Math.min(margin, heightPlaneLimitM(w, range.min) - FLOOR_HEIGHT_M * floor.level);
   }
-  return worst === -Infinity ? 0 : worst;
+  return margin === Infinity || margin === 0 ? 0 : margin;
 }
 
 export function buildDesign(ctx: PlanContext, env: EnvelopeGeometry, draft: DesignDraft, plane: LocalPlane): Design {
@@ -81,15 +84,16 @@ export function buildDesign(ctx: PlanContext, env: EnvelopeGeometry, draft: Desi
       ? {}
       : {
           reason: env.buildable
-            ? `No floor of at least ${MIN_FLOOR_PLATE_M2} m² fits: ${fmt(groundArea)} m² is left after the setbacks and the open-space rule.`
+            ? `No floor of at least ${MIN_FLOOR_PLATE_M2} m² fits: ${fmt(groundArea)} m² is left after the setbacks.`
             : 'No buildable area: the setbacks leave nothing to build on.',
         }),
   });
 
   const tower = accessLine(ctx, totalFloorAreaM2);
+  const tooSmallForMinFloor = env.buildable && floors.length === 0 && groundArea > 0;
   if (!env.buildable || floors.length === 0) {
     if (!isA) checklist.push(tower);
-    return assemble(draft, plane, { totalFloorAreaM2, footprintAreaM2, openSpaceM2, permeableM2, heightM, checklist });
+    return assemble(draft, plane, { totalFloorAreaM2, footprintAreaM2, openSpaceM2, permeableM2, heightM, checklist, tooSmallForMinFloor });
   }
 
   // Setbacks from the plot boundary (road edges are covered by their own lines).
@@ -125,14 +129,14 @@ export function buildDesign(ctx: PlanContext, env: EnvelopeGeometry, draft: Desi
     });
   }
 
-  const excess = heightPlaneExcessM(ctx, floors);
+  const margin = heightPlaneMarginM(ctx, floors);
   checklist.push({
     ruleId: 'height-plane',
-    label: 'Height above the height plane (2 x distance to the far side of the road)',
-    required: { comparator: '<=', value: 0, unit: 'm' },
-    achieved: { value: excess, unit: 'm' },
-    pass: excess <= TOL,
-    ...(excess <= TOL ? {} : { reason: `A floor rises ${fmt(excess, 2)} m above the height plane.` }),
+    label: 'Margin under the height limit (2 × distance to the far side of the road)',
+    required: { comparator: '>=', value: 0, unit: 'm' },
+    achieved: { value: margin, unit: 'm' },
+    pass: margin >= -TOL,
+    ...(margin >= -TOL ? {} : { reason: `A floor rises ${fmt(-margin, 2)} m above the height limit.` }),
   });
 
   if (isA) {
@@ -170,7 +174,7 @@ export function buildDesign(ctx: PlanContext, env: EnvelopeGeometry, draft: Desi
   const farLimit = FAR_LIMIT * ctx.plotAreaM2;
   checklist.push({
     ruleId: 'far',
-    label: 'Floor area ratio (total floor area at most 8 x plot area)',
+    label: 'Floor area ratio (total floor area at most 8 × plot area)',
     required: { comparator: '<=', value: farLimit, unit: 'm2' },
     achieved: { value: totalFloorAreaM2, unit: 'm2' },
     pass: totalFloorAreaM2 <= floorAreaLimit(farLimit),
@@ -208,10 +212,10 @@ export function buildDesign(ctx: PlanContext, env: EnvelopeGeometry, draft: Desi
 
 /** Tower access (AC-34, AC-36): a plot side of at least 12 m on a road at least 10 m wide (18 m above 30,000 m2). */
 function accessLine(ctx: PlanContext, totalFloorAreaM2: number): CheckLine {
-  const requiredWidth = totalFloorAreaM2 > B_NARROW_ROAD_FAR_CAP_M2 ? B_WIDE_ROAD_M : B_MIN_ROAD_M;
-  const withFrontage = ctx.roads.filter((r) => r.lengthM >= B_MIN_FRONTAGE_M - FRONTAGE_TOLERANCE_M);
+  const requiredWidth = requiredTowerRoadWidthM(totalFloorAreaM2);
+  const withFrontage = ctx.roads.filter((r) => hasTowerFrontage(r.lengthM));
   const achieved = withFrontage.reduce((best, r) => Math.max(best, r.widthM), 0);
-  const pass = achieved >= requiredWidth;
+  const pass = ctx.roads.some((r) => qualifiesForTower(r, totalFloorAreaM2));
   let reason: string | undefined;
   if (!pass) {
     reason =
@@ -236,6 +240,7 @@ interface Measures {
   permeableM2: number;
   heightM: number;
   checklist: CheckLine[];
+  tooSmallForMinFloor?: boolean;
 }
 
 function assemble(draft: DesignDraft, plane: LocalPlane, m: Measures): Design {
@@ -258,6 +263,7 @@ function assemble(draft: DesignDraft, plane: LocalPlane, m: Measures): Design {
     checklist: m.checklist,
     pass: m.checklist.every((c) => c.pass),
     notes: draft.notes,
+    ...(m.tooSmallForMinFloor ? { tooSmallForMinFloor: true } : {}),
   };
 }
 

@@ -33,7 +33,7 @@ export const HEIGHT_PLANE_SLOPE = 2;
 export const A_SETBACK_M = 3;
 export const A_MAX_HEIGHT_M = 23; // height must be below this
 export const A_MAX_FLOOR_AREA_M2 = 10_000; // total floor area must be below this
-export const A_MAX_FLOORS = 7; // 7 x 3 m = 21 m, under 23 m
+export const A_MAX_FLOORS = 7; // 7 × 3 m = 21 m, under 23 m
 
 // Regime B: tower
 export const B_SETBACK_M = 6;
@@ -65,6 +65,27 @@ export function requiredOpenSpaceM2(plotAreaM2: number, floorAreaM2: number): nu
   return Math.max(OPEN_SPACE_SITE_RATIO * plotAreaM2, OPEN_SPACE_FLOOR_RATIO * floorAreaM2);
 }
 
+/** A road side counts as 12 m long within 1 cm, so a side drawn at 12 m is not lost to rounding in the projection. */
+export const FRONTAGE_TOLERANCE_M = 0.01;
+
+/** Width of road a tower needs for a given total floor area: 10 m, or 18 m above 30,000 m2. */
+export function requiredTowerRoadWidthM(totalFloorAreaM2: number): number {
+  return totalFloorAreaM2 > B_NARROW_ROAD_FAR_CAP_M2 ? B_WIDE_ROAD_M : B_MIN_ROAD_M;
+}
+
+/** True when a plot side is long enough to count as a tower's road frontage (12 m, within 1 cm). */
+export function hasTowerFrontage(sideLengthM: number): boolean {
+  return sideLengthM >= B_MIN_FRONTAGE_M - FRONTAGE_TOLERANCE_M;
+}
+
+/**
+ * The tower-access rule, in one place: a plot side of at least 12 m on a road wide enough for the floor area
+ * (`floorAreaM2` defaults to a design of up to 30,000 m2, which needs a 10 m road).
+ */
+export function qualifiesForTower(road: { widthM: number; lengthM: number }, floorAreaM2 = 0): boolean {
+  return hasTowerFrontage(road.lengthM) && road.widthM >= requiredTowerRoadWidthM(floorAreaM2);
+}
+
 /** The rules panel lines. `roads` holds only valid roads; with none, the road-dependent value is null. */
 export function buildRuleLines(plotAreaM2: number, roadWidthsM: readonly number[]): RuleLine[] {
   const maxFloorArea = FAR_LIMIT * plotAreaM2;
@@ -73,7 +94,7 @@ export function buildRuleLines(plotAreaM2: number, roadWidthsM: readonly number[
     {
       id: 'far',
       label: 'Floor area ratio',
-      limit: `Total floor area at most ${FAR_LIMIT} x plot area`,
+      limit: `Total floor area at most ${FAR_LIMIT} × plot area`,
       valueForPlot: maxFloorArea,
       unit: 'm2',
       source: SRC_PLAN,
@@ -114,7 +135,7 @@ export function buildRuleLines(plotAreaM2: number, roadWidthsM: readonly number[
     {
       id: 'height-plane',
       label: 'Height plane',
-      limit: 'Height at most 2 x the horizontal distance to the far side of the road',
+      limit: 'Height at most 2 × the horizontal distance to the far side of the road',
       valueForPlot: HEIGHT_PLANE_SLOPE,
       unit: 'ratio',
       source: SRC_MR55,

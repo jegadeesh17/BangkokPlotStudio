@@ -84,7 +84,7 @@ function checklist(id: 'A' | 'B', total: number, footprint: number, heightM: num
     line({ ruleId: 'buildable-area', label: 'Buildable area after setbacks (a floor needs at least 400 m²)', required: { comparator: '>=', value: 400, unit: 'm2' }, achieved: { value: id === 'A' ? 1496 : 1064, unit: 'm2' } }),
     line({ ruleId: 'setbacks', label: 'Setback from plot boundary', required: { comparator: '>=', value: id === 'A' ? 3 : 6, unit: 'm' }, achieved: { value: id === 'A' ? 3 : 6, unit: 'm' } }),
     line({ ruleId: 'building-line', label: 'Road setback (building line or regime setback, the larger)', required: { comparator: '>=', value: id === 'A' ? 3 : 6, unit: 'm' }, achieved: { value: id === 'A' ? 3 : 6, unit: 'm' } }),
-    line({ ruleId: 'height-plane', label: 'Height above the height plane', required: { comparator: '<=', value: 0, unit: 'm' }, achieved: { value: 0, unit: 'm' } }),
+    line({ ruleId: 'height-plane', label: 'Margin under the height limit (2 × distance to the far side of the road)', required: { comparator: '>=', value: 0, unit: 'm' }, achieved: { value: 0, unit: 'm' } }),
     id === 'A'
       ? line({ ruleId: 'mid-rise', label: 'Height under 23 m', required: { comparator: '<', value: 23, unit: 'm' }, achieved: { value: heightM, unit: 'm' } })
       : line({ ruleId: 'tower', label: 'Total floor area within the tower limit', required: { comparator: '<=', value: 16000, unit: 'm2' }, achieved: { value: total, unit: 'm2' } }),
@@ -104,30 +104,30 @@ function checklist(id: 'A' | 'B', total: number, footprint: number, heightM: num
 }
 
 function designA(): Design {
-  // 7 floors of a 35 m x 40 m plate (1,400 m²), centred in the 34 m x 44 m regime footprint's depth.
+  // 7 floors of a 35 m x 39.98 m plate (1,399.3 m², shown as 1,399 m² per floor), centred in the 34 m x 44 m regime footprint's depth.
   const floors: Floor[] = [];
   for (let k = 1; k <= 7; k++) {
-    floors.push({ level: k, baseM: 3 * (k - 1), topM: 3 * k, areaM2: 1400, footprint: rect(-17.5, yAt(5), 17.5, yAt(45)) });
+    floors.push({ level: k, baseM: 3 * (k - 1), topM: 3 * k, areaM2: 1399, footprint: rect(-17.5, yAt(5), 17.5, yAt(44.98)) });
   }
-  const total = 9800;
+  const total = 9793;
   return {
     id: 'A',
     name: 'Design A: wide low slab',
     floors,
     totalFloorAreaM2: total,
-    footprintAreaM2: 1400,
+    footprintAreaM2: 1399.3,
     heightM: 21,
-    openSpaceM2: 600,
-    permeableM2: 300,
-    checklist: checklist('A', total, 1400, 21),
+    openSpaceM2: 600.7,
+    permeableM2: 300.35,
+    checklist: checklist('A', total, 1399.3, 21),
     pass: true,
     notes: [],
   };
 }
 
 function designB(): Design {
-  // A 28 m wide plate from d = 6 to 36, stacked under the height plane; the top floor is trimmed so the total is 16,000 m².
-  const target = 16000;
+  // A 28 m wide plate from d = 6 to 36, stacked under the height plane; the top floor is trimmed so the total is 15,993 m², as the engine reports (floors are shown rounded down).
+  const target = 15993;
   const floors: Floor[] = [];
   let total = 0;
   for (let k = 1; total < target; k++) {

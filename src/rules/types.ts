@@ -104,6 +104,8 @@ export interface Design {
   checklist: CheckLine[];
   pass: boolean;
   notes: string[]; // e.g. "road width capped floor area at 30,000 m²"
+  /** Set when there is buildable area after the setbacks but no floor of at least 400 m² fits (the design has no floors). */
+  tooSmallForMinFloor?: boolean;
 }
 export interface CheckLine {
   ruleId: RuleId | 'buildable-area' | 'setbacks';

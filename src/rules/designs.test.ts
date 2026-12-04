@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MIN_FLOOR_PLATE_M2 } from './designs';
-import { boundsM, expectOk, plotFromMetres, rectangle, run, TEST_ORIGIN } from './test-helpers';
+import { areaOfM2, boundsM, expectOk, plotFromMetres, rectangle, run, TEST_ORIGIN } from './test-helpers';
 import type { CheckLine, Design, EvaluateResult, RoadInput } from './types';
 
 const south = (widthM: number): RoadInput[] => [{ edgeIndex: 0, widthM }];
@@ -34,20 +34,24 @@ describe('P1 on a 12 m road', () => {
     expect(A.pass).toBe(true);
   });
 
-  it('AC-15: A uses the 1,400 m2 footprint cap, 7 floors of 1,400 m2 = 9,800 m2, and 600 m2 of open space is required', () => {
+  it('AC-15: A uses the 1,400 m2 footprint cap, 7 floors of about 1,400 m2 (shown rounded down), and 600 m2 of open space is required', () => {
     expect(A.floors).toHaveLength(7);
-    for (const f of A.floors) expect(f.areaM2).toBe(1400);
-    expect(A.totalFloorAreaM2).toBe(9800);
+    for (const f of A.floors) expect(f.areaM2).toBeGreaterThanOrEqual(1399);
+    for (const f of A.floors) expect(f.areaM2).toBeLessThanOrEqual(1400);
+    expect(A.totalFloorAreaM2).toBeGreaterThanOrEqual(9793);
+    expect(A.totalFloorAreaM2).toBeLessThanOrEqual(9800);
     expect(line(A, 'open-space').required.value).toBeCloseTo(600, 6);
     expect(A.footprintAreaM2).toBeLessThanOrEqual(1400 + 1e-6);
     expect(A.footprintAreaM2).toBeGreaterThan(1399.5);
   });
 
-  it('AC-13, AC-14, AC-30: B reaches exactly 8 x 2,000 = 16,000 m2, needing 640 m2 of open space', () => {
-    expect(B.totalFloorAreaM2).toBe(16000);
+  it('AC-13, AC-14, AC-30: B reaches 8 x 2,000 = 16,000 m2 without exceeding it, needing 640 m2 of open space', () => {
+    expect(B.totalFloorAreaM2).toBeLessThanOrEqual(16000);
+    expect(B.totalFloorAreaM2).toBeGreaterThanOrEqual(16000 - B.floors.length);
     expect(line(B, 'far').required).toMatchObject({ comparator: '<=' });
     expect(line(B, 'far').required.value).toBeCloseTo(16000, 3);
-    expect(line(B, 'open-space').required.value).toBeCloseTo(640, 6);
+    expect(line(B, 'open-space').required.value).toBeCloseTo(0.04 * B.totalFloorAreaM2, 6);
+    expect(line(B, 'open-space').required.value).toBeLessThanOrEqual(640);
     expect(B.footprintAreaM2).toBeLessThanOrEqual(1360);
     expect(B.openSpaceM2).toBeGreaterThanOrEqual(640);
     expect(B.pass).toBe(true);
@@ -124,7 +128,7 @@ describe('P1 on a 12 m road', () => {
     expect(line(B, 'setbacks').achieved.value).toBeGreaterThanOrEqual(6 - 0.01);
     expect(line(A, 'building-line').required.value).toBe(3);
     expect(line(B, 'building-line').required.value).toBe(6);
-    expect(line(B, 'height-plane').achieved.value).toBeLessThanOrEqual(0.01);
+    expect(line(B, 'height-plane').achieved.value).toBeGreaterThanOrEqual(-0.01);
   });
 
   it('B access passes with the 40 m side on a 12 m road', () => {
@@ -183,7 +187,7 @@ describe('AC-35: floor area cap on roads 10 to under 18 m', () => {
   it('caps B at 30,000 m2 on a 12 m road and says why', () => {
     const { B } = designs(run(big, south(12)));
     expect(B.totalFloorAreaM2).toBeLessThanOrEqual(30000);
-    expect(B.totalFloorAreaM2).toBe(30000);
+    expect(B.totalFloorAreaM2).toBeGreaterThanOrEqual(30000 - B.floors.length);
     expect(B.notes.join(' ')).toContain('Road width capped floor area at 30,000');
     expect(line(B, 'tower').required.value).toBe(30000);
     expect(line(B, 'tower-access').pass).toBe(true);
@@ -192,7 +196,8 @@ describe('AC-35: floor area cap on roads 10 to under 18 m', () => {
 
   it('does not cap on a road of 18 m or more: B reaches 40,000 m2 and needs an 18 m road for access', () => {
     const { B } = designs(run(big, south(20)));
-    expect(B.totalFloorAreaM2).toBe(40000);
+    expect(B.totalFloorAreaM2).toBeLessThanOrEqual(40000);
+    expect(B.totalFloorAreaM2).toBeGreaterThanOrEqual(40000 - B.floors.length);
     expect(B.notes.join(' ')).not.toContain('capped');
     expect(line(B, 'tower-access').required.value).toBe(18);
     expect(line(B, 'tower-access').pass).toBe(true);
@@ -294,7 +299,8 @@ describe('ADR-0021: minimum floor plate of 400 m2', () => {
       });
 
       it('B still reaches 8 x 2,000 = 16,000 m2 (AC-30), with the tower line passing', () => {
-        expect(B.totalFloorAreaM2).toBe(16000);
+        expect(B.totalFloorAreaM2).toBeLessThanOrEqual(16000);
+        expect(B.totalFloorAreaM2).toBeGreaterThanOrEqual(16000 - B.floors.length);
         expect(line(B, 'tower').pass).toBe(true);
         expect(B.notes.join(' ')).not.toContain('minimum floor');
       });
@@ -354,6 +360,107 @@ describe('ADR-0021: minimum floor plate of 400 m2', () => {
       expect(l.required).toEqual({ comparator: '>=', value: 400, unit: 'm2' });
       expect(l.achieved.value).toBeGreaterThanOrEqual(400);
       expect(l.pass).toBe(true);
+    }
+  });
+});
+
+/** Summed polygon area of a design's floor footprints, measured from the drawn geometry. */
+const measuredTotalM2 = (d: Design): number => d.floors.reduce((s, f) => s + areaOfM2(f.footprint), 0);
+
+describe('drawn floors respect F <= 8A (measured geometry)', () => {
+  const lPlot = plotFromMetres(TEST_ORIGIN, [
+    [0, 0],
+    [60, 0],
+    [60, 30],
+    [30, 30],
+    [30, 60],
+    [0, 60],
+  ]);
+  const cases: [string, ReturnType<typeof run>, number][] = [
+    ['P1 on an 8 m road', run(rectangle(40, 50), south(8)), 16000],
+    ['P1 on a 12 m road', run(rectangle(40, 50), south(12)), 16000],
+    [
+      'the L-plot with 8 m and 16 m roads',
+      run(lPlot, [
+        { edgeIndex: 0, widthM: 8 },
+        { edgeIndex: 5, widthM: 16 },
+      ]),
+      8 * 2700,
+    ],
+  ];
+  for (const [name, result, limit] of cases) {
+    it(`${name}: the measured footprint sum is at most 8A, within 1 m2 per floor of the reported total`, () => {
+      const ok = expectOk(result);
+      expect(8 * ok.plot.areaM2).toBeCloseTo(limit, 1);
+      for (const d of [ok.regimes.A.design, ok.regimes.B.design]) {
+        const measured = measuredTotalM2(d);
+        expect(measured).toBeLessThanOrEqual(8 * ok.plot.areaM2 + 0.01);
+        expect(d.totalFloorAreaM2).toBeLessThanOrEqual(measured + 1e-6);
+        expect(measured - d.totalFloorAreaM2).toBeLessThan(d.floors.length);
+        for (const f of d.floors) {
+          expect(areaOfM2(f.footprint) - f.areaM2).toBeGreaterThanOrEqual(-1e-6);
+          expect(areaOfM2(f.footprint) - f.areaM2).toBeLessThan(1);
+        }
+      }
+    });
+  }
+
+  it('the 30,000 m2 road cap also bounds the drawn geometry', () => {
+    const { B } = designs(run(rectangle(50, 100), south(12)));
+    expect(measuredTotalM2(B)).toBeLessThanOrEqual(30000 + 0.01);
+  });
+});
+
+describe('notes and flags', () => {
+  it('a plot with buildable area but no 400 m2 floor sets tooSmallForMinFloor, with no capped or limit note', () => {
+    // 10 m x 20 m: Design A keeps 4 m x 14 m after its 3 m setbacks, far under 400 m2.
+    const ok = expectOk(run(rectangle(10, 20), south(12)));
+    expect(ok.regimes.A.envelope.buildable).toBe(true);
+    expect(ok.regimes.A.design.floors).toEqual([]);
+    expect(ok.regimes.A.design.tooSmallForMinFloor).toBe(true);
+    for (const r of [ok.regimes.A, ok.regimes.B]) {
+      expect(r.design.notes.join(' ')).not.toMatch(/capped|limit this tower/);
+    }
+  });
+
+  it('a plot with no buildable area at all does not set tooSmallForMinFloor', () => {
+    // Design B's 6 m setbacks consume the whole 10 m width.
+    const ok = expectOk(run(rectangle(10, 20), south(12)));
+    expect(ok.regimes.B.envelope.buildable).toBe(false);
+    expect(ok.regimes.B.design.tooSmallForMinFloor).toBeUndefined();
+  });
+
+  it('a normal design does not set tooSmallForMinFloor', () => {
+    const { A, B } = designs(run(rectangle(40, 50), south(12)));
+    expect(A.tooSmallForMinFloor).toBeUndefined();
+    expect(B.tooSmallForMinFloor).toBeUndefined();
+  });
+
+  it('the buildable-area reason says the area is left after the setbacks only', () => {
+    const ok = expectOk(run(rectangle(20, 30), south(12)));
+    const l = ok.regimes.A.design.checklist.find((c) => c.ruleId === 'buildable-area')!;
+    expect(l.pass).toBe(false);
+    expect(l.reason).toContain('left after the setbacks.');
+    expect(l.reason).not.toContain('open-space');
+  });
+
+  it('user-facing strings use the multiplication sign, not "x"', () => {
+    const { A, B } = designs(run(rectangle(40, 50), south(12)));
+    for (const d of [A, B]) for (const c of d.checklist) expect(`${c.label} ${c.reason ?? ''}`).not.toMatch(/\dx|\bx\b/);
+    expect(line(A, 'far').label).toContain('8 × plot area');
+  });
+
+  it('the height-plane line is a margin: at least 0, positive when under the limit, and never -0', () => {
+    for (const road of [6, 12, 20]) {
+      const { A, B } = designs(run(rectangle(40, 50), south(road)));
+      for (const d of [A, B]) {
+        const l = line(d, 'height-plane');
+        expect(l.label).toContain('Margin under the height limit');
+        expect(l.required).toEqual({ comparator: '>=', value: 0, unit: 'm' });
+        expect(l.achieved.value).toBeGreaterThanOrEqual(0);
+        expect(Object.is(l.achieved.value, -0)).toBe(false);
+        expect(l.pass).toBe(true);
+      }
     }
   });
 });

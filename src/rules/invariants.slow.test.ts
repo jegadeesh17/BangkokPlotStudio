@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { evaluate } from './evaluate';
-import { TEST_ORIGIN, plotFromMetres } from './test-helpers';
+import { TEST_ORIGIN, areaOfM2, plotFromMetres } from './test-helpers';
+import type { Design, EvaluateResult, LngLat, Ring } from './types';
 
 // Seeded fuzz: random star-shaped (hence simple) polygons and road choices. evaluate must never throw, and the
 // documented invariants must hold for every result.
@@ -13,6 +14,23 @@ function rng(seed: number): () => number {
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+/** The drawn footprints measured from their coordinates, and the invariants every design must keep (F <= 8A, F consistent with the geometry). */
+function expectMeasuredWithinLimits(plot: Ring, result: Extract<EvaluateResult, { status: 'ok' }>, d: Design): void {
+  // Measure in the engine's own plane (centred on the plot's bounding box), so large plots are not skewed by a different origin.
+  const lngs = plot.map((p) => p[0]);
+  const lats = plot.map((p) => p[1]);
+  const origin: LngLat = [(Math.min(...lngs) + Math.max(...lngs)) / 2, (Math.min(...lats) + Math.max(...lats)) / 2];
+  const areaOf = (f: Design['floors'][number]): number => areaOfM2(f.footprint, origin);
+  const measured = d.floors.reduce((s, f) => s + areaOf(f), 0);
+  expect(measured).toBeLessThanOrEqual(8 * result.plot.areaM2 + 0.01);
+  expect(d.totalFloorAreaM2).toBeLessThanOrEqual(measured + 1e-6);
+  for (const f of d.floors) {
+    const m = areaOf(f);
+    expect(Math.abs(m - f.areaM2)).toBeLessThan(1);
+    expect(f.areaM2).toBeLessThanOrEqual(m + 1e-6);
+  }
 }
 
 describe('invariants over random plots', () => {
@@ -28,7 +46,8 @@ describe('invariants over random plots', () => {
       });
       const roads = [{ edgeIndex: Math.floor(random() * n), widthM: 2 + random() * 40 }];
       if (random() < 0.4) roads.push({ edgeIndex: Math.floor(random() * n), widthM: 2 + random() * 40 });
-      const result = evaluate({ plot: plotFromMetres(TEST_ORIGIN, points), roads, buildingType: 'condominium' });
+      const plot = plotFromMetres(TEST_ORIGIN, points);
+      const result = evaluate({ plot, roads, buildingType: 'condominium' });
       if (result.status !== 'ok') continue;
       ok++;
       for (const regime of [result.regimes.A, result.regimes.B]) {
@@ -41,8 +60,39 @@ describe('invariants over random plots', () => {
           expect(d.totalFloorAreaM2).toBeLessThan(10000);
         }
         for (const f of d.floors) expect(f.areaM2).toBeGreaterThanOrEqual(0);
+        expectMeasuredWithinLimits(plot, result, d);
       }
     }
     expect(ok).toBeGreaterThan(50);
+  });
+
+  it('sharp corners: a triangle with a 2 to 30 degree wedge keeps its setbacks, F <= 8A and consistent floors', () => {
+    const random = rng(7);
+    let withFloors = 0;
+    for (let run = 0; run < 120; run++) {
+      const long = 150 + random() * 600;
+      const other = 150 + random() * 600;
+      const angle = ((2 + random() * 28) * Math.PI) / 180;
+      const points = [
+        [0, 0],
+        [long, 0],
+        [other * Math.cos(angle), other * Math.sin(angle)],
+      ] as const;
+      const roads = [{ edgeIndex: Math.floor(random() * 3), widthM: 4 + random() * 30 }];
+      const plot = plotFromMetres(TEST_ORIGIN, points);
+      const result = evaluate({ plot, roads, buildingType: 'condominium' });
+      if (result.status !== 'ok') continue;
+      for (const regime of [result.regimes.A, result.regimes.B]) {
+        const d = regime.design;
+        expectMeasuredWithinLimits(plot, result, d);
+        const setbacks = d.checklist.find((c) => c.ruleId === 'setbacks');
+        if (setbacks) {
+          withFloors++;
+          // Sub-millimetre: the finished footprint is no closer to the boundary than the setback asks for.
+          expect(setbacks.achieved.value).toBeGreaterThanOrEqual(setbacks.required.value - 0.001);
+        }
+      }
+    }
+    expect(withFloors).toBeGreaterThan(40);
   });
 });
