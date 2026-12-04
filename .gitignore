@@ -22,3 +22,7 @@ transcripts/
 # OS / editor
 .DS_Store
 Thumbs.db
+
+# keys
+*.pem
+*.key
