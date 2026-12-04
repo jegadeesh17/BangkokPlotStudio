@@ -151,7 +151,8 @@ async function keepSuggestedEdges(page) {
   });
 }
 
-async function openApp(browser, viewport) {
+// `fragment` is the part of the address after the query, for opening a shared link ('' or '#v=1&...').
+async function openApp(browser, viewport, fragment = '') {
   const context = await browser.newContext({ viewport });
   await context.route(/^https:\/\/tiles\.openfreemap\.org\//, serveFromNode);
   const page = await context.newPage();
@@ -166,7 +167,7 @@ async function openApp(browser, viewport) {
   page.on('response', (r) => {
     if (r.status() === 401 || r.status() === 403) accessRefusals.push(`${r.status()} ${r.url()}`);
   });
-  await page.goto(`${BASE}?test`);
+  await page.goto(`${BASE}?test${fragment}`);
   await page.waitForFunction(() => window.__plotStudio, null, { timeout: 30_000 });
   await keepSuggestedEdges(page);
   // The live tile server is occasionally slow to answer; one reload is allowed before giving up.
@@ -1040,6 +1041,121 @@ async function checkLegendClearOfCredits(browser) {
   }
 }
 
+// A link as the app writes it: version, building type, the points as little-endian 64-bit floats in base64url, the roads.
+function linkFragment(points, buildingType, roads) {
+  const bytes = Buffer.alloc(points.length * 16);
+  points.forEach(([lng, lat], i) => {
+    bytes.writeDoubleLE(lng, i * 16);
+    bytes.writeDoubleLE(lat, i * 16 + 8);
+  });
+  return `#v=1&t=${buildingType}&p=${bytes.toString('base64url')}&r=${roads}`;
+}
+
+// The shareable link (AC-76 to AC-80): plot P1 with a 12 m road and the Office type is shared out of one browser context and
+// opened in another, then damaged links are opened.
+async function checkShareLink(browser) {
+  const VIEWPORT = { width: 1440, height: 900 };
+  const flat = (text) => text.replace(/\s+/g, ' ').replace(/\u00a0/g, ' ').trim();
+  const OPEN_FAILED = 'This link could not be opened. Draw a plot to start.';
+  const results = async (p) => ({
+    buildingType: await p.locator('#panel input[name="building-type"]:checked').getAttribute('value'),
+    plotArea: flat(await p.locator('.step .facts dd').first().innerText()),
+    roadWidth: await p.locator('.road-row input').inputValue(),
+    roads: await p.evaluate(() => window.__plotStudio.roads().map(({ edgeIndex, widthM }) => ({ edgeIndex, widthM }))),
+    // textContent also reads the card that is hidden; the first figure on a design card is its floor area.
+    totalA: await p.evaluate(() => document.querySelector('#design-panel-A .facts dd')?.textContent.replace(/[^0-9.]/g, '') ?? ''),
+    totalB: await p.evaluate(() => document.querySelector('#design-panel-B .facts dd')?.textContent.replace(/[^0-9.]/g, '') ?? ''),
+  });
+  const grant = (p) => p.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(BASE).origin });
+  const addressHash = (p) => p.evaluate(() => window.location.hash);
+
+  // The sharing page: P1, a 12 m road on edge 0, Office.
+  const page = await openApp(browser, VIEWPORT);
+  await grant(page);
+  const historyBefore = await page.evaluate(() => window.history.length);
+  await page.evaluate(
+    ({ ring }) => {
+      const { dispatch } = window.__plotStudio;
+      ring.forEach((point) => dispatch({ type: 'addVertex', point }));
+      dispatch({ type: 'closePlot' });
+      dispatch({ type: 'toggleRoadEdge', index: 0 });
+      dispatch({ type: 'setRoadWidthText', edgeIndex: 0, text: '12' });
+      dispatch({ type: 'setBuildingType', buildingType: 'office' });
+    },
+    { ring: P1 },
+  );
+  await page.waitForSelector('.design', { state: 'attached', timeout: 10_000 });
+  const hash = await eventually(() => addressHash(page), (h) => h.includes('t=office') && h.includes('r=0:12'), 5_000);
+  check(/^#v=1&t=office&p=[A-Za-z0-9_-]+&r=0:12$/.test(hash), `the address carries the plot, road width and building type once the plot is closed (${hash.length} characters of fragment) (AC-76)`);
+  const pointBytes = Buffer.from(new URLSearchParams(hash.slice(1)).get('p') ?? '', 'base64url');
+  check(pointBytes.length === 4 * 16, `the link holds the plot's four vertices (${pointBytes.length / 16}) (AC-76)`);
+  check((await page.evaluate(() => window.location.search)) === '?test' && (await page.evaluate(() => window.history.length)) === historyBefore, 'updating the address keeps the ?test query and adds no history entries (AC-76)');
+  const original = await results(page);
+  check(original.buildingType === 'office' && /^2,00\d m²/.test(original.plotArea) && original.roadWidth === '12', `the sharing page shows Office, ${original.plotArea} and a 12 m road (AC-77)`);
+
+  // A change shows up in the address: widening the road changes the link, and the link before it was valid.
+  await page.locator('.road-row input').fill('10');
+  const widened = await eventually(() => addressHash(page), (h) => h.includes('r=0:10'), 5_000);
+  check(widened.includes('r=0:10') && widened !== hash, 'typing a different road width updates the address (AC-76)');
+  await page.locator('.road-row input').fill('12');
+  await eventually(() => addressHash(page), (h) => h === hash, 5_000);
+
+  // AC-78: "Copy link" copies the address and says so.
+  await page.click('[data-action="copy-link"]');
+  const label = await eventually(() => page.locator('[data-action="copy-link"]').innerText(), (t) => t !== 'Copy link', 3_000);
+  check(label === 'Link copied', `Copy link says "Link copied" (${JSON.stringify(label)}) (AC-78)`);
+  let copied = null;
+  try {
+    copied = await page.evaluate(() => navigator.clipboard.readText());
+  } catch (error) {
+    skip(`AC-78: the clipboard could not be read back (${error.message}); the address bar was checked instead`);
+  }
+  if (copied !== null) check(copied === page.url() && copied.endsWith(hash), 'the clipboard holds the address, including the link fragment (AC-78)');
+
+  // AC-77: the link opened in a fresh browser context (a private window) restores the same plot, road, width, type and results.
+  const fresh = await openApp(browser, VIEWPORT, hash);
+  await grant(fresh);
+  await fresh.waitForSelector('.design', { state: 'attached', timeout: 15_000 });
+  await cameraSettled(fresh);
+  const restored = await results(fresh);
+  check(JSON.stringify(restored) === JSON.stringify(original), `the link restores Office, the plot area, the 12 m road and both totals (A ${restored.totalA}, B ${restored.totalB} m²) (AC-77)`);
+  check(!(await panelText(fresh)).includes(OPEN_FAILED), 'a good link shows no failure message (AC-77)');
+  const view = await camera(fresh);
+  check(Math.abs(view.lng - CENTRE[0]) < 5e-4 && Math.abs(view.lat - CENTRE[1]) < 5e-4 && view.zoom > 16, `the camera is on the restored plot (zoom ${view.zoom.toFixed(1)}) (AC-77)`);
+  // Writing the link again from the restored state gives the same text: the vertices, edges and widths came back exactly.
+  await fresh.click('[data-action="copy-link"]');
+  check((await addressHash(fresh)) === hash, 'the restored plot writes back the same link: vertices, road edge, width and type are exact (AC-77)');
+  await fresh.screenshot({ path: join(SHOT_DIR, 'plot-studio-shared-link.png') });
+
+  // A link pasted into a tab that is already open (hashchange): clearing removes the fragment, pasting brings the plot back.
+  await fresh.click('[data-action="clear"]');
+  const cleared = await eventually(() => addressHash(fresh), (h) => h === '', 5_000);
+  check(cleared === '' && (await fresh.evaluate(() => window.location.search)) === '?test', 'clearing the plot removes the link from the address and keeps ?test (AC-76)');
+  await fresh.evaluate((fragment) => {
+    window.location.hash = fragment;
+  }, hash);
+  await fresh.waitForSelector('.design', { state: 'attached', timeout: 15_000 });
+  check(JSON.stringify(await results(fresh)) === JSON.stringify(original), 'a link pasted into an open tab loads the plot the same way (AC-77)');
+  await page.context().close();
+  await fresh.context().close();
+
+  // AC-80: links that cannot be used open the empty start state with the message and no error. One is not a link at all; the
+  // other is a plot whose edges cross, which only the rules engine can tell.
+  const bowtie = linkFragment([[-20, -25], [20, 25], [20, -25], [-20, 25]].map(metresToLngLat), 'condominium', '');
+  for (const [name, fragment] of [['text that is not a link', '#v=1&t=office&p=AAAA&r=0:12'], ['a plot whose edges cross', bowtie]]) {
+    const errorsBefore = consoleErrors.length;
+    const bad = await openApp(browser, VIEWPORT, fragment);
+    const message = await eventually(() => bad.locator('#panel .callout.notice').allInnerTexts(), (texts) => texts.length > 0, 5_000);
+    check(message.length === 1 && flat(message[0]) === OPEN_FAILED, `${name}: the message "${OPEN_FAILED}" is shown (${JSON.stringify(message)}) (AC-80)`);
+    check((await panelText(bad)).includes('Draw your plot') && (await bad.locator('.design').count()) === 0, `${name}: the empty start state is shown, with no results (AC-80)`);
+    const left = await eventually(() => addressHash(bad), (h) => h === '', 5_000);
+    check(left === '', `${name}: the damaged fragment is removed from the address (AC-80)`);
+    check(consoleErrors.length === errorsBefore, `${name}: no console or page error (AC-80)`);
+    await bad.screenshot({ path: join(SHOT_DIR, 'plot-studio-link-failed.png') });
+    await bad.context().close();
+  }
+}
+
 // Metres from the map centre to longitude and latitude, for plots drawn through the test hook.
 const metresLngLatRing = (points) => points.map(metresToLngLat);
 
@@ -1344,6 +1460,7 @@ async function main() {
     await checkExampleSites(browser);
     await checkBuildingTypeAndThaiUnits(browser);
     await checkRuleStepper(browser);
+    await checkShareLink(browser);
     await checkMapFailure(browser);
     await checkTileFailureAfterLoad(browser);
     await checkEngineErrorRecovery(browser);

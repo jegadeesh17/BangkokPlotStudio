@@ -1,5 +1,5 @@
 // Import rules for the module boundaries (see docs/ARCHITECTURE.md, "Test commands").
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -89,10 +89,45 @@ describe('module boundaries', () => {
   });
 });
 
-// Stand-in code is deleted in the change that lands its replacement (docs/ARCHITECTURE.md, "Stand-in code to delete").
-// This list names the stand-ins removed so far; each one that goes appends an entry here.
-describe('stand-in code already removed', () => {
-  const MARKER = `//${' '}prototype${':'}`;
+// Stand-in code is deleted in the change that lands its replacement (docs/ARCHITECTURE.md, "Stand-in code to delete"):
+// no file under src/ is named prototype-*, and no source line carries a "prototype:" comment.
+describe('no stand-in code is left', () => {
+  /** Every file under src, whatever its type, so a stand-in style sheet or data file cannot hide. */
+  function allFiles(dir: string): string[] {
+    return readdirSync(dir).flatMap((name) => {
+      if (name === 'node_modules') return [];
+      const full = join(dir, name);
+      return statSync(full).isDirectory() ? allFiles(full) : [full];
+    });
+  }
+  const files = allFiles(SRC).map((file) => relative(SRC, file).split(sep).join('/'));
+  // Built from pieces so this file does not contain the text it looks for.
+  const STAND_IN_COMMENT = new RegExp(String.raw`(?://|/\*)\s*prototype` + ':');
+  const STAND_IN_FILE = /(?:^|\/)prototype-[^/]*$/;
+
+  it('looks at the whole source tree and recognises a stand-in file and comment when it sees one', () => {
+    expect(files.length).toBeGreaterThan(40);
+    expect(files).toContain('main.ts');
+    expect(files).toContain('style.css');
+    expect(STAND_IN_FILE.test('app/prototype-stages.ts')).toBe(true);
+    expect(STAND_IN_FILE.test('app/road-suggestion.ts')).toBe(false);
+    expect(STAND_IN_COMMENT.test(`//${' '}prototype${':'} copies the address`)).toBe(true);
+    expect(STAND_IN_COMMENT.test(`/*prototype${':'} note */`)).toBe(true);
+    expect(STAND_IN_COMMENT.test('// a prototype of the idea')).toBe(false);
+  });
+
+  it('no file under src is named prototype-*', () => {
+    expect(files.filter((path) => STAND_IN_FILE.test(path))).toEqual([]);
+  });
+
+  it('no file under src has a prototype comment', () => {
+    const offenders = files.filter((path) => STAND_IN_COMMENT.test(readFileSync(join(SRC, path), 'utf8')));
+    expect(offenders).toEqual([]);
+  });
+});
+
+// What replaced the stand-ins is in place, beyond their markers being gone.
+describe('the real modules are wired in', () => {
   const read = (path: string): string => readFileSync(join(SRC, path), 'utf8');
 
   it('the app takes BuildingType from the engine instead of declaring its own', () => {
@@ -102,7 +137,6 @@ describe('stand-in code already removed', () => {
 
   it('the engine input carries the selected building type, not a hard-coded one', () => {
     const input = read('app/input.ts');
-    expect(input).not.toContain(MARKER);
     expect(input).not.toMatch(/buildingType:\s*'/);
     expect(input).toContain('buildingType: state.buildingType');
   });
@@ -115,23 +149,20 @@ describe('stand-in code already removed', () => {
     }
   });
 
-  it('the rule stepper reads the engine stages: no stage adapter file, tag or marker is left', () => {
-    expect(existsSync(join(SRC, 'app/prototype-stages.ts'))).toBe(false);
+  it('the rule stepper reads the engine stages: no stage tag is left in the panel or the style sheet', () => {
     for (const path of ['ui/panel.ts', 'style.css']) expect(read(path), path).not.toContain('prototype-tag');
-    for (const path of ['app/scene.ts', 'ui/stepper.ts']) expect(read(path), path).not.toContain(MARKER);
   });
 
-  it('the road-edge suggestion reads the map: no stand-in file or marker is left in the suggestion code', () => {
-    for (const path of ['app/prototype-suggestion.ts', 'app/prototype-suggestion.test.ts']) expect(existsSync(join(SRC, path)), path).toBe(false);
+  it('the road-edge suggestion reads the map', () => {
     const main = read('main.ts');
     expect(main).not.toContain('watchPlotCloseForPrototype');
     expect(main).toContain('watchPlotClose(store, basemap.roadLines)');
-    // main.ts still holds the share-link stand-in, so the marker is checked on the suggestion block only.
-    const lines = main.split('\n');
-    const call = lines.findIndex((line) => line.startsWith('watchPlotClose(store'));
-    expect(call).toBeGreaterThan(0);
-    expect(lines.slice(Math.max(0, call - 4), call + 1).join('\n')).not.toContain(MARKER);
-    expect(read('ui/panel.ts')).not.toMatch(new RegExp(`${MARKER}[^\\n]*(?:longest edge|suggest)`, 'i'));
+  });
+
+  it('Copy link writes the shareable link to the address before it copies it', () => {
+    const main = read('main.ts');
+    expect(main).toContain('navigator.clipboard.writeText(shareLink.flush())');
+    expect(main).not.toContain('navigator.clipboard.writeText(window.location.href)');
   });
 
   it('the example plots sit on real sites: each is described with the OpenStreetMap way it faces, not as a bare rectangle', () => {

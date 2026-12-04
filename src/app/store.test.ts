@@ -86,6 +86,14 @@ describe('building type and rule step', () => {
     expect(fromLink.buildingType).toBe('condominium');
   });
 
+  // AC-77: a link restores its own building type; a plot the editor refuses changes nothing, building type included.
+  it('AC-77 a refused plot from a link leaves the state, and its building type, as it was', () => {
+    const before = appReducer(INITIAL_APP_STATE, { type: 'setBuildingType', buildingType: 'condominium' });
+    const after = appReducer(before, { type: 'loadPlot', vertices: square.slice(0, 2), roads: [], buildingType: 'office' });
+    expect(after).toBe(before);
+    expect(after.buildingType).toBe('condominium');
+  });
+
   // AC-41: the engine is asked for the selected type, so a switch recomputes; the plot and roads it is asked about stay the same.
   it('AC-41 sends the selected building type to the engine and nothing else changes', () => {
     const plot = appReducer(INITIAL_APP_STATE, { type: 'loadPlot', vertices: square, roads: [{ edgeIndex: 0, widthM: 12 }] });

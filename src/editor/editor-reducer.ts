@@ -41,7 +41,9 @@ export type EditorEvent =
   /** Replaces the whole plot with a closed one, for example an example plot. Ignored when the plot or roads are not valid. */
   | { type: 'loadPlot'; vertices: readonly LngLat[]; roads: readonly { edgeIndex: number; widthM: number | null }[] }
   /** Pre-selects an edge as the road. Ignored unless the plot is closed and has no road yet. */
-  | { type: 'suggestRoadEdge'; edgeIndex: number };
+  | { type: 'suggestRoadEdge'; edgeIndex: number }
+  /** Shows a short message in the panel, for example when a shared link could not be opened. The next drawing action clears it. */
+  | { type: 'showNotice'; text: string };
 
 export const INITIAL_EDITOR_STATE: EditorState = { vertices: [], closed: false, roads: [], notice: null, cursor: null };
 
@@ -146,5 +148,8 @@ export function editorReducer(state: EditorState, event: EditorEvent): EditorSta
       const road: RoadState = { edgeIndex: event.edgeIndex, widthM: null, text: '', error: null, suggested: true };
       return { ...state, roads: [road] };
     }
+
+    case 'showNotice':
+      return state.notice === event.text ? state : { ...state, notice: event.text };
   }
 }

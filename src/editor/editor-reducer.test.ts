@@ -249,3 +249,20 @@ describe('loading a plot', () => {
     expect(editorReducer(start, { type: 'loadPlot', vertices: [[Number.NaN, 13.7], ...SQUARE.slice(1)], roads: [] })).toBe(start);
   });
 });
+
+describe('showing a notice', () => {
+  const text = 'This link could not be opened. Draw a plot to start.';
+
+  it('puts the message in the state and keeps the same state when it is already shown', () => {
+    const shown = editorReducer(INITIAL_EDITOR_STATE, { type: 'showNotice', text });
+    expect(shown.notice).toBe(text);
+    expect(shown.vertices).toEqual([]);
+    expect(editorReducer(shown, { type: 'showNotice', text })).toBe(shown);
+  });
+
+  it('is cleared by the next point the user draws, and by clearing the plot', () => {
+    const shown = editorReducer(INITIAL_EDITOR_STATE, { type: 'showNotice', text });
+    expect(editorReducer(shown, { type: 'addVertex', point: SQUARE[0] }).notice).toBeNull();
+    expect(editorReducer(shown, { type: 'clearPlot' }).notice).toBeNull();
+  });
+});

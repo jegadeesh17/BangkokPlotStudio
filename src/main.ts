@@ -9,6 +9,8 @@ import { paddedBounds, watchPlotClose } from './app/road-suggestion';
 import { createScheduler } from './app/scheduler';
 import type { Frame } from './app/scheduler';
 import { buildScene } from './app/scene';
+import { bindShareLink, decodeShareHash, LINK_FAILED_MESSAGE } from './app/share-link';
+import type { AddressBar } from './app/share-link';
 import { createStore } from './app/store';
 import type { AppAction } from './app/store';
 import { createBasemap } from './basemap/basemap';
@@ -60,8 +62,20 @@ function frameCameraOnPlot(frame: Frame): void {
   basemap.map.easeTo({ center: [target.center[0], target.center[1]], zoom: target.zoom, pitch: target.pitch, offset: [0, target.offsetY], duration: CAMERA_EASE_MS });
 }
 
-// Set when an example is loaded: the next frame has its result, so the camera can be framed on the plot then.
+// Set when an example or a shared link is loaded: the next frame has its result, so the camera can be framed on the plot then.
 let frameOnNextFrame = false;
+
+// The page address carries the plot, roads and building type (a shareable link). Only the fragment is written, with
+// replaceState, so no history entries are added and the ?test query stays.
+let lastWrittenHash: string | null = null;
+const address: AddressBar = {
+  read: () => window.location.href,
+  replace: (hash) => {
+    window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search + hash);
+    lastWrittenHash = hash;
+  },
+};
+const shareLink = bindShareLink({ store, address });
 
 const panel = createPanel(panelRoot, store.dispatch, {
   onRecentre: () => {
@@ -71,8 +85,8 @@ const panel = createPanel(panelRoot, store.dispatch, {
     frameOnNextFrame = true;
     store.dispatch({ type: 'loadPlot', vertices: example.vertices, roads: example.roads });
   },
-  // prototype: copies the address as it is. The real version encodes the plot, roads and building type into the address first.
-  onCopyLink: () => navigator.clipboard.writeText(window.location.href),
+  // The link is written to the address first, so what is copied is exactly what the address bar shows.
+  onCopyLink: () => navigator.clipboard.writeText(shareLink.flush()),
 });
 
 // When a plot closes with no road chosen, suggest the edge that runs along a mapped road. Runs under ?test too, so the browser
@@ -133,6 +147,28 @@ const scheduler = createScheduler({
 
 // Drawing waits for the style: a click before it loads would draw a corner the user cannot see against the map.
 bindPointer(basemap.map, renderer, store, () => basemap.isStyleReady());
+
+// Opens the link in the address. A good link loads its plot; a damaged one shows the fallback message and the start state.
+// Writing the address again drops a damaged fragment, or puts back the link of the plot that is still on screen.
+function openLink(hash: string): void {
+  const decoded = decodeShareHash(hash, evaluate);
+  if (decoded.ok) {
+    frameOnNextFrame = true;
+    const { vertices, roads, buildingType } = decoded.state;
+    store.dispatch({ type: 'loadPlot', vertices, roads, buildingType });
+    return;
+  }
+  store.dispatch({ type: 'showNotice', text: LINK_FAILED_MESSAGE });
+  shareLink.flush();
+}
+
+// Before the first frame, so a link opens straight onto its plot.
+if (window.location.hash !== '') openLink(window.location.hash);
+// A link pasted into the address bar of this tab. The fragment this page wrote itself is not a new link.
+window.addEventListener('hashchange', () => {
+  const hash = window.location.hash;
+  if (hash !== '' && hash !== lastWrittenHash) openLink(hash);
+});
 scheduler.flush();
 
 if (testMode) {

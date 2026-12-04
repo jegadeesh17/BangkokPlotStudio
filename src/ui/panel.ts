@@ -337,18 +337,18 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
     stepper.update(state.step, stage ? stageCaption(stage, state.shown, state.buildingType) : '');
   }
 
-  // The link is whatever address the page has now; the button says what happened and goes back after a moment.
+  // The link is the page address, written just before it is copied; the button says what happened and goes back after a moment.
   async function copyLink(button: HTMLElement): Promise<void> {
     const original = button.textContent ?? 'Copy link';
-    let message = 'Link copied';
+    let message = LINK_COPIED;
     try {
       await options.onCopyLink();
     } catch (cause) {
       console.error('Copying the link failed', cause);
-      message = 'Could not copy the link';
+      message = LINK_COPY_FAILED;
     }
     button.textContent = message;
-    button.classList.toggle('is-failed', message !== 'Link copied');
+    button.classList.toggle('is-failed', message !== LINK_COPIED);
     linkAnnouncer.textContent = message;
     window.setTimeout(() => {
       button.textContent = original;
@@ -359,6 +359,8 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
 }
 
 const LINK_MESSAGE_MS = 2200;
+const LINK_COPIED = 'Link copied';
+const LINK_COPY_FAILED = 'Copy failed: copy the address bar instead.';
 
 function copyLinkButton(): HTMLElement {
   return h('button', { type: 'button', class: 'btn copy-link', 'data-action': 'copy-link' }, 'Copy link');
