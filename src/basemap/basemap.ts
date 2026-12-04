@@ -40,6 +40,54 @@ export interface Basemap {
    * Pass the plot ring while it is closed and null otherwise; safe to call on every frame of a drag.
    */
   setPlotMask(ring: readonly LngLat[] | null): void;
+  /**
+   * The mapped road centrelines (cars can use them, not tunnels) that meet the bounds, given as [southwest, northeast].
+   * Reads only tiles that are already loaded, so it is [] before the style has loaded or while the area's tiles are missing.
+   * Segments cut at tile borders may come back twice; that does no harm to the matching.
+   */
+  roadLines(bounds: readonly [LngLat, LngLat]): LngLat[][];
+}
+
+// The vector tile source and layer that hold road centrelines in the OpenMapTiles schema OpenFreeMap serves.
+const TILE_SOURCE_ID = 'openmaptiles';
+const ROAD_LAYER = 'transportation';
+const ROAD_CLASSES = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service']);
+
+/** The part of a tile feature the road filter reads. */
+export interface TileFeature {
+  properties?: Record<string, unknown> | null;
+  geometry: { type: string; coordinates?: unknown };
+}
+
+function asLine(coordinates: unknown): LngLat[] {
+  if (!Array.isArray(coordinates)) return [];
+  return coordinates
+    .filter((c): c is number[] => Array.isArray(c) && typeof c[0] === 'number' && typeof c[1] === 'number')
+    .map((c): LngLat => [c[0], c[1]]);
+}
+
+/**
+ * Keeps the drivable road lines of `transportation` features whose bounding box meets `bounds`
+ * ([southwest, northeast]) and flattens LineString and MultiLineString geometries into plain lines.
+ */
+export function roadLinesFromFeatures(features: readonly TileFeature[], bounds: readonly [LngLat, LngLat]): LngLat[][] {
+  const [[west, south], [east, north]] = bounds;
+  const lines: LngLat[][] = [];
+  for (const feature of features) {
+    const { class: roadClass, brunnel } = feature.properties ?? {};
+    if (typeof roadClass !== 'string' || !ROAD_CLASSES.has(roadClass) || brunnel === 'tunnel') continue;
+    const { type, coordinates } = feature.geometry;
+    const parts: LngLat[][] =
+      type === 'LineString' ? [asLine(coordinates)] : type === 'MultiLineString' && Array.isArray(coordinates) ? coordinates.map(asLine) : [];
+    const kept = parts.filter((line) => line.length >= 2);
+    const points = kept.flat();
+    if (points.length === 0) continue;
+    const lngs = points.map((p) => p[0]);
+    const lats = points.map((p) => p[1]);
+    if (Math.max(...lngs) < west || Math.min(...lngs) > east || Math.max(...lats) < south || Math.min(...lats) > north) continue;
+    lines.push(...kept);
+  }
+  return lines;
 }
 
 // MapLibre's `within` only tests points and lines, so it can never match a building polygon. `distance` accepts polygons
@@ -204,6 +252,10 @@ export function createBasemap(container: string | HTMLElement): Basemap {
     setPlotMask(ring) {
       plotRing = ring;
       applyMask();
+    },
+    roadLines(bounds) {
+      if (!styleLoaded) return [];
+      return roadLinesFromFeatures(map.querySourceFeatures(TILE_SOURCE_ID, { sourceLayer: ROAD_LAYER }), bounds);
     },
   };
 }

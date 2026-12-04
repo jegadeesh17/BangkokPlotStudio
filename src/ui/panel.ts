@@ -430,7 +430,6 @@ function issueList(issues: readonly Issue[]): HTMLElement {
 function createRoadRow(edgeIndex: number): RoadRow {
   const id = `road-width-${edgeIndex}`;
   const title = h('span', { class: 'road-title' });
-  // prototype: only the label is real; today the longest edge is marked, the real detection comes later.
   const suggestedTag = h('span', { class: 'tag suggested', hidden: true }, 'Suggested');
   const hint = h('span', { class: 'road-hint' });
   const input = h('input', {

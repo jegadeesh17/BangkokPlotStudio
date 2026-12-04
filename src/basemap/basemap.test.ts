@@ -1,10 +1,41 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BasemapStatus } from './basemap';
 
-// basemap.ts imports MapLibre, which needs a browser; only the status logic is under test here.
-vi.mock('maplibre-gl', () => ({ Map: class {}, NavigationControl: class {} }));
+// basemap.ts imports MapLibre, which needs a browser. The status logic and the road query are tested here, against a stand-in
+// map that records its event handlers and answers querySourceFeatures from a list the test sets.
+const tileFeatures = vi.hoisted(() => ({ list: [] as unknown[], calls: [] as unknown[][] }));
+vi.mock('maplibre-gl', () => ({
+  NavigationControl: class {},
+  Map: class {
+    handlers = new Map<string, (event?: unknown) => void>();
+    on(type: string, handler: (event?: unknown) => void) {
+      this.handlers.set(type, handler);
+    }
+    addControl() {}
+    getLayer() {
+      return undefined;
+    }
+    addLayer() {}
+    getFilter() {
+      return undefined;
+    }
+    setFilter() {}
+    setPaintProperty() {}
+    isStyleLoaded() {
+      return true;
+    }
+    loaded() {
+      return true;
+    }
+    querySourceFeatures(...args: unknown[]) {
+      tileFeatures.calls.push(args);
+      return tileFeatures.list;
+    }
+  },
+}));
 
-const { createStatusMachine } = await import('./basemap');
+const { createBasemap, createStatusMachine, roadLinesFromFeatures } = await import('./basemap');
+import type { TileFeature } from './basemap';
 
 type Listener = (event?: { error?: unknown; sourceId?: string }) => void;
 
@@ -105,5 +136,60 @@ describe('basemap status', () => {
     off();
     map.emit('idle');
     expect(extra).toEqual([]);
+  });
+});
+
+// AC-60, AC-63: the tile query that feeds the road-edge suggestion.
+describe('road lines from the map tiles', () => {
+  const BOUNDS: [[number, number], [number, number]] = [[100.5, 13.7], [100.51, 13.71]];
+  const inside = [[100.502, 13.702], [100.503, 13.702]];
+  const feature = (properties: Record<string, unknown> | null, geometry: TileFeature['geometry']): TileFeature => ({ properties, geometry });
+  const lineString = (coordinates: number[][]): TileFeature['geometry'] => ({ type: 'LineString', coordinates });
+
+  it('AC-60 keeps the seven drivable classes, drops tunnels, and keeps bridges and ground-level roads', () => {
+    for (const roadClass of ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service']) {
+      expect(roadLinesFromFeatures([feature({ class: roadClass }, lineString(inside))], BOUNDS), roadClass).toEqual([inside]);
+    }
+    expect(roadLinesFromFeatures([feature({ class: 'minor', brunnel: 'bridge' }, lineString(inside))], BOUNDS)).toEqual([inside]);
+    expect(roadLinesFromFeatures([feature({ class: 'minor', brunnel: 'tunnel' }, lineString(inside))], BOUNDS)).toEqual([]);
+    for (const roadClass of ['path', 'rail', 'track', 'pier', 'transit', 'bus_guideway']) {
+      expect(roadLinesFromFeatures([feature({ class: roadClass }, lineString(inside))], BOUNDS), roadClass).toEqual([]);
+    }
+    expect(roadLinesFromFeatures([feature(null, lineString(inside)), feature({}, lineString(inside))], BOUNDS)).toEqual([]);
+  });
+
+  it('AC-60 flattens a MultiLineString into one line per part and ignores other geometry types', () => {
+    const multi = feature({ class: 'minor' }, { type: 'MultiLineString', coordinates: [inside, [[100.504, 13.704], [100.505, 13.704]]] });
+    expect(roadLinesFromFeatures([multi], BOUNDS)).toEqual([inside, [[100.504, 13.704], [100.505, 13.704]]]);
+    const polygon = feature({ class: 'minor' }, { type: 'Polygon', coordinates: [[[100.5, 13.7], [100.51, 13.7], [100.51, 13.71], [100.5, 13.7]]] });
+    expect(roadLinesFromFeatures([polygon, feature({ class: 'minor' }, { type: 'Point', coordinates: [100.502, 13.702] })], BOUNDS)).toEqual([]);
+  });
+
+  it('AC-60 keeps only features whose bounding box meets the bounds, and drops the height of 3D points', () => {
+    const far = feature({ class: 'minor' }, lineString([[100.6, 13.7], [100.61, 13.7]]));
+    const crossing = feature({ class: 'minor' }, lineString([[100.49, 13.705], [100.52, 13.705]]));
+    const withZ = feature({ class: 'minor' }, lineString([[100.502, 13.702, 5], [100.503, 13.702, 5]]));
+    expect(roadLinesFromFeatures([far], BOUNDS)).toEqual([]);
+    expect(roadLinesFromFeatures([crossing], BOUNDS)).toEqual([[[100.49, 13.705], [100.52, 13.705]]]);
+    expect(roadLinesFromFeatures([withZ], BOUNDS)).toEqual([inside]);
+  });
+
+  it('AC-63 gives nothing for an empty tile list, a malformed geometry or a single point', () => {
+    expect(roadLinesFromFeatures([], BOUNDS)).toEqual([]);
+    expect(roadLinesFromFeatures([feature({ class: 'minor' }, { type: 'LineString' })], BOUNDS)).toEqual([]);
+    expect(roadLinesFromFeatures([feature({ class: 'minor' }, lineString([[100.502, 13.702]]))], BOUNDS)).toEqual([]);
+  });
+
+  it('AC-63 returns [] before the style has loaded, without asking the map, and queries the transportation layer after', () => {
+    tileFeatures.calls.length = 0;
+    tileFeatures.list = [feature({ class: 'minor' }, lineString(inside)), feature({ class: 'rail' }, lineString(inside))];
+    const basemap = createBasemap({ clientWidth: 0 } as unknown as HTMLElement);
+    expect(basemap.roadLines(BOUNDS)).toEqual([]);
+    expect(tileFeatures.calls).toEqual([]);
+    (basemap.map as unknown as { handlers: Map<string, () => void> }).handlers.get('load')?.();
+    // Called without its object, as main.ts hands it to the suggestion watcher.
+    const { roadLines } = basemap;
+    expect(roadLines(BOUNDS)).toEqual([inside]);
+    expect(tileFeatures.calls).toEqual([['openmaptiles', { sourceLayer: 'transportation' }]]);
   });
 });

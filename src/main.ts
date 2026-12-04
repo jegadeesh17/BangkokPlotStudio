@@ -4,7 +4,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import './style.css';
 import { frameTarget } from './app/camera';
-import { watchPlotCloseForPrototype } from './app/prototype-suggestion';
+import { watchPlotClose } from './app/road-suggestion';
 import { createScheduler } from './app/scheduler';
 import type { Frame } from './app/scheduler';
 import { buildScene } from './app/scene';
@@ -12,6 +12,7 @@ import { createStore } from './app/store';
 import type { AppAction } from './app/store';
 import { createBasemap } from './basemap/basemap';
 import { bindPointer } from './editor/bind-pointer';
+import type { EditorState } from './editor/editor-reducer';
 import { evaluate } from './rules';
 import type { EvaluateInput, EvaluateResult } from './rules';
 import { DeckSceneRenderer } from './render/deck-renderer';
@@ -28,6 +29,8 @@ declare global {
     __plotStudio?: {
       map: MaplibreMap;
       dispatch: (action: AppAction) => void;
+      /** The road edges now in the editor, so the browser check can tell a suggested edge from a chosen one. */
+      roads: () => EditorState['roads'];
       /** Makes the next rules-engine call throw once, so the browser check can see the error state (AC-88). */
       failNextEvaluate: () => void;
     };
@@ -69,9 +72,9 @@ const panel = createPanel(panelRoot, store.dispatch, {
   onCopyLink: () => navigator.clipboard.writeText(window.location.href),
 });
 
-// prototype: marks the longest edge as the suggested road when a plot closes. Skipped under ?test so the browser check
-// keeps seeing the "click the road edge" prompt. Replace with the real suggestion from the map's road lines.
-if (!new URLSearchParams(window.location.search).has('test')) watchPlotCloseForPrototype(store);
+// When a plot closes with no road chosen, suggest the edge that runs along a mapped road. Runs under ?test too, so the browser
+// check sees the real behaviour. The width is never filled in: the user types it.
+watchPlotClose(store, basemap.roadLines);
 
 const mapArea = document.querySelector<HTMLElement>('.map-area');
 const legend = document.querySelector<HTMLElement>('.legend');
@@ -133,6 +136,7 @@ if (testMode) {
   window.__plotStudio = {
     map: basemap.map,
     dispatch: store.dispatch,
+    roads: () => store.getState().editor.roads,
     failNextEvaluate: () => {
       failNext = true;
     },

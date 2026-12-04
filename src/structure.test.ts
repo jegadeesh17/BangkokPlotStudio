@@ -120,4 +120,17 @@ describe('stand-in code already removed', () => {
     for (const path of ['ui/panel.ts', 'style.css']) expect(read(path), path).not.toContain('prototype-tag');
     for (const path of ['app/scene.ts', 'ui/stepper.ts']) expect(read(path), path).not.toContain(MARKER);
   });
+
+  it('the road-edge suggestion reads the map: no stand-in file or marker is left in the suggestion code', () => {
+    for (const path of ['app/prototype-suggestion.ts', 'app/prototype-suggestion.test.ts']) expect(existsSync(join(SRC, path)), path).toBe(false);
+    const main = read('main.ts');
+    expect(main).not.toContain('watchPlotCloseForPrototype');
+    expect(main).toContain('watchPlotClose(store, basemap.roadLines)');
+    // main.ts still holds the share-link stand-in, so the marker is checked on the suggestion block only.
+    const lines = main.split('\n');
+    const call = lines.findIndex((line) => line.startsWith('watchPlotClose(store'));
+    expect(call).toBeGreaterThan(0);
+    expect(lines.slice(Math.max(0, call - 4), call + 1).join('\n')).not.toContain(MARKER);
+    expect(read('ui/panel.ts')).not.toMatch(new RegExp(`${MARKER}[^\\n]*(?:longest edge|suggest)`, 'i'));
+  });
 });

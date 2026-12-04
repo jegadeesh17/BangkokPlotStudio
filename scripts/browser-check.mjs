@@ -48,6 +48,13 @@ const check = (ok, message) => {
   if (!ok) failures.push(message);
 };
 
+// A step that depends on live map tiles reports SKIP with a warning when they do not arrive in time. Only wrong behaviour fails.
+const skipped = [];
+const skip = (message) => {
+  console.warn(`SKIP ${message}`);
+  skipped.push(message);
+};
+
 // The app redraws on the next animation frame, and map state follows the camera, so a value read right after an action can
 // still be the old one. This reads again every 100 ms until `ok(value)` holds or the timeout passes, and returns the last
 // value read, so the check that follows reports what the page really showed.
@@ -130,6 +137,20 @@ async function serveFromNode(route) {
   await route.fulfill(entry);
 }
 
+// Closing a plot now suggests a road edge from the live map, and clicking the suggested edge removes it. A setup step that
+// chooses edge N with a dispatched toggleRoadEdge would then sometimes remove its own road, so a dispatched toggle on an edge
+// that is already the suggested one does nothing here (typing its width confirms it). Real mouse clicks do not go through this.
+async function keepSuggestedEdges(page) {
+  await page.evaluate(() => {
+    const hook = window.__plotStudio;
+    const original = hook.dispatch;
+    hook.dispatch = (action) => {
+      if (action.type === 'toggleRoadEdge' && hook.roads().some((r) => r.suggested && r.edgeIndex === action.index)) return;
+      original(action);
+    };
+  });
+}
+
 async function openApp(browser, viewport) {
   const context = await browser.newContext({ viewport });
   await context.route(/^https:\/\/tiles\.openfreemap\.org\//, serveFromNode);
@@ -147,6 +168,7 @@ async function openApp(browser, viewport) {
   });
   await page.goto(`${BASE}?test`);
   await page.waitForFunction(() => window.__plotStudio, null, { timeout: 30_000 });
+  await keepSuggestedEdges(page);
   // The live tile server is occasionally slow to answer; one reload is allowed before giving up.
   const mapLoaded = () => page.waitForFunction(() => window.__plotStudio.map.loaded(), null, { timeout: LOAD_TIMEOUT_MS, polling: 500 });
   try {
@@ -155,6 +177,7 @@ async function openApp(browser, viewport) {
     console.log('map did not finish loading; reloading once');
     await page.reload();
     await page.waitForFunction(() => window.__plotStudio, null, { timeout: 30_000 });
+    await keepSuggestedEdges(page);
     await mapLoaded();
   }
   return page;
@@ -394,6 +417,101 @@ async function checkPanelStates(browser) {
   await page.waitForFunction(() => document.querySelector('#design-panel-B')?.hidden === false, null, { timeout: 5_000 });
   check(/Design B: Too small for a condo floor/.test(await panelText(page)) && /Too small for a condo floor/.test(await page.locator('#design-panel-B').innerText()), 'on 30 m by 30 m only Design B is too small, and its card says so');
 
+  await page.context().close();
+}
+
+// AC-60 to AC-65 against the live map: a plot drawn along a mapped road gets a suggested edge with an empty width box. The road
+// is read from the tiles the map has loaded, so the plot follows whatever the live data holds; if no usable road line arrives in
+// time the step is skipped with a warning. A suggestion on the wrong edge, or none while the road is loaded, is a failure.
+async function checkRoadSuggestion(browser) {
+  const page = await openApp(browser, { width: 1440, height: 900 });
+  const CLASSES = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service'];
+  await page.evaluate(({ centre }) => window.__plotStudio.map.jumpTo({ center: centre, zoom: 17 }), { centre: CENTRE });
+  await settle(page);
+  // A 40 m by 30 m plot with its first edge 8 m from the road's centreline, parallel to it, on the road segment nearest the map centre.
+  const findPlot = () =>
+    page.evaluate(
+      ({ centre, classes }) => {
+        const { map } = window.__plotStudio;
+        const kx = 111320 * Math.cos((centre[1] * Math.PI) / 180);
+        const ky = 110574;
+        const lines = [];
+        for (const f of map.querySourceFeatures('openmaptiles', { sourceLayer: 'transportation' })) {
+          if (!classes.includes(f.properties?.class) || f.properties?.brunnel === 'tunnel') continue;
+          if (f.geometry.type === 'LineString') lines.push(f.geometry.coordinates);
+          else if (f.geometry.type === 'MultiLineString') lines.push(...f.geometry.coordinates);
+        }
+        let best = null;
+        for (const line of lines) {
+          for (let i = 0; i + 1 < line.length; i++) {
+            const dx = (line[i + 1][0] - line[i][0]) * kx;
+            const dy = (line[i + 1][1] - line[i][1]) * ky;
+            const length = Math.hypot(dx, dy);
+            const mx = ((line[i][0] + line[i + 1][0]) / 2 - centre[0]) * kx;
+            const my = ((line[i][1] + line[i + 1][1]) / 2 - centre[1]) * ky;
+            const away = Math.hypot(mx, my);
+            if (length < 50 || away > 400 || (best && away >= best.away)) continue;
+            best = { away, mx, my, ux: dx / length, uy: dy / length };
+          }
+        }
+        if (!best) return null;
+        // Along the road by 20 m each way, from 8 m to 38 m to its left.
+        const corner = (along, across) => [
+          centre[0] + (best.mx + best.ux * along - best.uy * across) / kx,
+          centre[1] + (best.my + best.uy * along + best.ux * across) / ky,
+        ];
+        return { points: [corner(-20, 8), corner(20, 8), corner(20, 38), corner(-20, 38)] };
+      },
+      { centre: CENTRE, classes: CLASSES },
+    );
+  const found = await eventually(findPlot, Boolean, 30_000);
+  if (!found) {
+    skip('AC-60: no road line of 50 m or more came from the map tiles in time, so the road-edge suggestion was not checked');
+    await page.context().close();
+    return;
+  }
+  const close = () =>
+    page.evaluate(
+      ({ points }) => {
+        const { dispatch } = window.__plotStudio;
+        for (const point of points) dispatch({ type: 'addVertex', point });
+        dispatch({ type: 'closePlot' });
+      },
+      found,
+    );
+  const roads = () => page.evaluate(() => window.__plotStudio.roads());
+
+  await close();
+  const suggested = await roads();
+  // Edges 0 and 2 both run along the road; the nearer one, edge 0, wins unless another mapped road is nearer to edge 2.
+  check(
+    suggested.length === 1 && suggested[0].suggested === true && (suggested[0].edgeIndex === 0 || suggested[0].edgeIndex === 2),
+    `a plot drawn along a mapped road gets a suggested road edge on a side that runs along it (${JSON.stringify(suggested)}) (AC-60)`,
+  );
+  await page.waitForFunction(() => /Suggested road edge/.test(document.querySelector('#panel')?.innerText ?? ''), null, { timeout: 10_000 });
+  check(await page.locator('.road-row .tag.suggested').isVisible(), 'the road row carries the "Suggested" label (AC-60)');
+  check((await page.locator('.road-row input').inputValue()) === '' && suggested[0].widthM === null, 'the suggested edge has an empty width box (AC-61, AC-64)');
+  check((await page.locator('.design').count()) === 0, 'no designs are shown until a width is typed on the suggested edge (AC-61)');
+
+  // AC-65: dragging a corner neither moves nor adds a suggestion.
+  await page.evaluate(({ point }) => window.__plotStudio.dispatch({ type: 'moveVertex', index: 3, point: [point[0] + 1e-6, point[1]] }), { point: found.points[3] });
+  check(JSON.stringify(await roads()) === JSON.stringify(suggested), 'dragging a corner keeps the suggestion as it was (AC-65)');
+
+  // Typing the width confirms it: the label goes, and the designs appear.
+  await page.fill('.road-row input', '12');
+  await page.waitForSelector('.design', { state: 'attached', timeout: 10_000 });
+  const confirmed = await roads();
+  check(confirmed.length === 1 && confirmed[0].suggested === false && confirmed[0].widthM === 12, 'typing the width confirms the suggested edge and shows the designs (AC-61)');
+  check(!(await page.locator('.road-row .tag.suggested').isVisible()), 'the "Suggested" label is gone once the width is typed (AC-62)');
+
+  // AC-62: choosing a different edge replaces an unconfirmed suggestion.
+  await page.evaluate(() => window.__plotStudio.dispatch({ type: 'clearPlot' }));
+  await close();
+  const again = await roads();
+  const other = again[0]?.edgeIndex === 1 ? 3 : 1;
+  await page.evaluate((index) => window.__plotStudio.dispatch({ type: 'toggleRoadEdge', index }), other);
+  const replaced = await roads();
+  check(again.length === 1 && replaced.length === 1 && replaced[0].edgeIndex === other && replaced[0].suggested === false, 'choosing another edge replaces the suggestion and drops its label (AC-62)');
   await page.context().close();
 }
 
@@ -946,8 +1064,9 @@ async function main() {
       },
       { points: P1 },
     );
-    await page.waitForFunction(() => document.querySelector('#panel')?.innerText.includes('Click the plot edge that faces the road'), null, { timeout: 10_000 });
-    check(true, 'closed plot without a road asks for the road edge (AC-08)');
+    // The live map may suggest an edge on closing; either prompt asks for a road edge or its width, and no designs show yet.
+    await page.waitForFunction(() => /Click the plot edge that faces the road|Suggested road edge/.test(document.querySelector('#panel')?.innerText ?? ''), null, { timeout: 10_000 });
+    check(true, 'closed plot without a road width asks for the road edge or its width (AC-08, AC-60)');
     // Closing the plot eases the camera to it: centred, tilted to 55 degrees, bearing kept, close enough to work on.
     await cameraSettled(page);
     const framed = await camera(page);
@@ -1132,17 +1251,25 @@ async function main() {
     await page.waitForTimeout(400);
     const [yellowClosed] = await pixels([await shotOf(corner0Area)], YELLOW, 14);
     check(yellowClosed <= yellowBefore + 5, 'the preview and hint are gone once the plot is closed');
-    await page.waitForFunction(() => document.querySelector('#panel')?.innerText.includes('Click the plot edge that faces the road'), null, { timeout: 10_000 });
+    await page.waitForFunction(() => /Click the plot edge that faces the road|Suggested road edge/.test(document.querySelector('#panel')?.innerText ?? ''), null, { timeout: 10_000 });
     check(true, 'clicking the map draws a plot and clicking the first corner closes it');
     // The camera eases to the closed plot, so the corners are projected again once it has stopped.
     await cameraSettled(page);
     const cornersNow = await page.evaluate(({ points }) => points.map((p) => window.__plotStudio.map.project(p)).map((p) => ({ x: p.x, y: p.y })), { points: P1 });
     const mid = { x: (cornersNow[0].x + cornersNow[1].x) / 2, y: (cornersNow[0].y + cornersNow[1].y) / 2 };
-    await page.mouse.move(...at(mid));
-    await page.waitForTimeout(300);
-    await page.mouse.click(...at(mid));
+    // The map may have suggested an edge on closing. If it is the wanted edge (edge 0), its width box is already there and a click
+    // would remove it, so the width is typed straight away; otherwise clicking the wanted edge replaces any suggestion (AC-62).
+    const suggestedEdge = (await page.evaluate(() => window.__plotStudio.roads())).find((r) => r.suggested)?.edgeIndex ?? null;
+    if (suggestedEdge === 0) {
+      console.log('edge 0 was suggested from the map; typing its width instead of clicking it');
+    } else {
+      await page.mouse.move(...at(mid));
+      await page.waitForTimeout(300);
+      await page.mouse.click(...at(mid));
+    }
     await page.waitForSelector('.road-row input', { timeout: 10_000 });
-    check(true, 'clicking a plot edge marks it as the road and shows the width input (AC-09)');
+    const roadsAfterPick = await page.evaluate(() => window.__plotStudio.roads());
+    check(roadsAfterPick.length === 1 && roadsAfterPick[0].edgeIndex === 0, 'the wanted plot edge is the road, by suggestion or by clicking it, and its width input is shown (AC-09, AC-62)');
     // Typing keeps the box focused: the panel must not rebuild or move it between keystrokes (AC-09).
     const roadInput = page.locator('.road-row input');
     await roadInput.click();
@@ -1168,6 +1295,7 @@ async function main() {
     check(Math.abs(recentred.lng - CENTRE[0]) < 5e-4 && Math.abs(recentred.lat - CENTRE[1]) < 5e-4 && recentred.zoom > 16.5, 'Recentre on plot brings the camera back to the plot');
 
     await checkPanelStates(browser);
+    await checkRoadSuggestion(browser);
     await checkBuildingTypeAndThaiUnits(browser);
     await checkRuleStepper(browser);
     await checkMapFailure(browser);
@@ -1214,5 +1342,6 @@ if (failures.length > 0) {
   console.error(`\n${failures.length} check(s) failed`);
   process.exit(1);
 }
-console.log('\nbrowser check passed');
+for (const message of skipped) console.warn(`skipped: ${message}`);
+console.log(`\nbrowser check passed${skipped.length ? ` (${skipped.length} live-tile step(s) skipped)` : ''}`);
 process.exit(0);

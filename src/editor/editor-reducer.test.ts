@@ -213,6 +213,15 @@ describe('suggested road edge', () => {
     const dragged = editorReducer(suggested(), { type: 'moveVertex', index: 0, point: [100.5, 13.6999] });
     expect(dragged.roads).toEqual(suggested().roads);
   });
+
+  // AC-62, AC-65: once the user has typed a width or clicked an edge, a suggestion for another edge is ignored.
+  it('AC-62 AC-65 ignores a suggestion for another edge once the suggested edge is confirmed or another edge was chosen', () => {
+    const confirmed = editorReducer(suggested(), { type: 'setRoadWidthText', edgeIndex: 2, text: '12' });
+    expect(editorReducer(confirmed, { type: 'suggestRoadEdge', edgeIndex: 0 })).toBe(confirmed);
+    const replaced = editorReducer(suggested(), { type: 'toggleRoadEdge', index: 0 });
+    expect(editorReducer(replaced, { type: 'suggestRoadEdge', edgeIndex: 1 })).toBe(replaced);
+    expect(replaced.roads.map((r) => r.suggested)).toEqual([false]);
+  });
 });
 
 describe('loading a plot', () => {
