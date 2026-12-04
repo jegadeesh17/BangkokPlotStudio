@@ -23,6 +23,8 @@ Why the tool is scoped and built the way it is, including the calls we made wher
 | [ADR-0017](#adr-0017-metric-geometry-in-a-local-tangent-plane-on-the-wgs84-ellipsoid) | Metric geometry in a local tangent plane on the WGS84 ellipsoid | Accepted | 2026-12-04 |
 | [ADR-0018](#adr-0018-geometry-clipper2-in-a-local-metric-plane-plus-a-small-hand-written-kernel) | Geometry: Clipper2 in a local metric plane plus a small hand-written kernel | Accepted | 2026-12-04 |
 | [ADR-0019](#adr-0019-a-small-custom-plot-editor-instead-of-a-drawing-library) | A small custom plot editor instead of a drawing library | Accepted | 2026-12-04 |
+| [ADR-0020](#adr-0020-deckgl-interleaved-on-maplibre-6-through-a-compatibility-shim) | deck.gl interleaved on MapLibre 6 through a compatibility shim | Accepted | 2026-12-04 |
+| [ADR-0021](#adr-0021-minimum-floor-plate-of-400-m-for-the-tower) | Minimum floor plate of 400 m² for the tower | Accepted | 2026-12-04 |
 
 ## ADR-0001: Model the 2013 Comprehensive Plan, not the 2026 draft
 
@@ -307,6 +309,8 @@ Designs are massing studies, not plans (S10). They are not searched for the best
 Date: 2026-12-04
 Status: Accepted
 
+Amended by [ADR-0021](#adr-0021-minimum-floor-plate-of-400-m-for-the-tower): no floor of either design may be under 400 m², which changes how steps 4 and 5 below grow the plate and trim the top.
+
 ### Context
 "Slim tower" needs a rule that is deterministic, testable and still meets AC-30: Design B must reach the largest total floor area the envelope, open-space rule and road access allow.
 
@@ -382,3 +386,41 @@ Write a small editor: a pure reducer for drawing and editing state, plus about 1
 
 ### Consequences
 No drawing dependency, and the editor's states are unit-tested. We own click-versus-drag handling and hit testing. Vertices cannot be added or removed after the plot is closed; the user redraws instead.
+
+## ADR-0020: deck.gl interleaved on MapLibre 6 through a compatibility shim
+
+Date: 2026-12-04
+Status: Accepted
+
+### Context
+Our envelopes and designs are drawn by deck.gl inside the MapLibre map ("interleaved"), so real buildings in front of them hide them, as in reality. deck.gl 9.4.2 reads `map.transform.height` while drawing this way, and MapLibre 6 removed `map.transform`. The draw call threw an error on every frame and the whole map went blank.
+
+### Decision
+Before creating the overlay, the renderer calls `ensureTransformShim(map)`, which adds a `transform` property returning `{ height }` taken from the map canvas, and does nothing if the property already exists. Two depth settings make the layers read correctly in the shared depth buffer: the translucent envelope uses `depthWriteEnabled: false` and is drawn after the designs, so the design inside it stays visible; plot edges and vertex handles use `depthCompare: 'always'`, so they stay visible and clickable even when something is in front of them.
+
+### Alternatives considered
+- Rejected: `interleaved: false` (deck.gl draws on its own canvas over the map), because our buildings would then always draw over real ones and lose occlusion. It stays as the fallback.
+- Rejected: downgrading MapLibre to version 5, because it gives up the current release and the worker-loading fix the map already depends on.
+- Rejected: replacing deck.gl with three.js now. That stays an option for a later milestone, behind the existing rendering seam.
+
+### Consequences
+The shim relies on a property deck.gl reads internally, so it can break silently on an upgrade of either library. Both versions are pinned exactly, and the browser check fails on any console or page error, which catches this crash. If an upgrade breaks it, the fallback is the renderer's `interleaved: false` option, at the cost of occlusion.
+
+## ADR-0021: Minimum floor plate of 400 m² for the tower
+
+Date: 2026-12-04
+Status: Accepted
+
+### Context
+The height plane steps down towards the road, so the stepped envelope gets smaller at the top. Design B's floors followed it down to slivers: on plot P1 with a 12 m road the top floors were about 130, 98, 66 and 13 m². No lift and stair core can serve a floor that small, and the tower looked unrealistic, even though it was within the law. This amends [ADR-0016](#adr-0016-design-b-slimness-rule).
+
+### Options Considered
+- A fixed minimum floor area of 400 m², the smallest practical tower floor already used as the slim plate's lower bound in ADR-0016.
+- A minimum as a share of the base plate (for example half of it). It scales oddly: on small plots it allows unusable floors, on large plots it drops floors that would be fine.
+- Leaving the slivers as they are. Legally the most floor area, but not credible as a building.
+
+### User's Chosen Architecture
+The project owner chose a fixed 400 m² minimum. Any floor under 400 m² is dropped. Design B then grows its base plate with the same bisection as before until the floors that remain reach the target floor area. The top of the tower may still step back, but trimming to meet the target never leaves a floor under 400 m². If even the largest allowed plate cannot reach the target under this rule, Design B shows the largest total it can reach and a note explains why; its floor-area line still passes, because the total is under the limit. The same 400 m² minimum applies to Design A's floors.
+
+### Explicit Trade-offs Accepted
+On narrow roads and small plots Design B can reach less floor area than the law allows, so it no longer always shows the legal maximum; the note makes that visible. Design A may lose its top floors on plots where the height plane cuts them small. The 400 m² constant lives in `src/rules/designs.ts` and needs its own test.

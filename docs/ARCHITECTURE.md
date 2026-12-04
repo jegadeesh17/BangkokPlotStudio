@@ -2,9 +2,9 @@
 
 How the tool is built: stack, modules and their seams, data flow, the rules engine's types, geometry, rendering, tests and performance.
 
-Status: DRAFT
+Status: FROZEN
 
-Last updated: 2026-12-04. The reasons behind each choice are in [DECISIONS.md](DECISIONS.md); the behaviour it must deliver is in [SPEC.md](SPEC.md).
+Frozen: 2026-12-04, after the project owner accepted the first working slice. From here on, change it only through a change request with a superseding ADR. The reasons behind each choice are in [DECISIONS.md](DECISIONS.md); the behaviour it must deliver is in [SPEC.md](SPEC.md).
 
 ## Overview
 
@@ -35,16 +35,18 @@ No UI framework: the panel is a few hundred lines of DOM code. Turf.js is not us
 | Build | `npm run build` (type-check, then `vite build` to `dist/`) |
 | Browser check | `npm run build && npm run check:browser` |
 
-`test:fast` is already in `package.json`; `check:browser` (`node scripts/browser-check.mjs`) is added together with the browser-check script. Vitest has no markers, so the `.slow.test.ts` suffix is the `slow` marker: it covers tests that run a Vite build, start a server, time the engine, or fuzz. The fast suite must stay under about 15 seconds.
+`check:browser` runs `node scripts/browser-check.mjs`. Vitest has no markers, so the `.slow.test.ts` suffix is the `slow` marker: it covers tests that run a Vite build, start a server, time the engine, or fuzz. The fast suite must stay under about 15 seconds.
 
 The type checker is the static check; there is no ESLint (see [Deliberately simple or left out](#deliberately-simple-or-left-out)). Conventions that matter are enforced by a structural test (`src/structure.test.ts`): files under `src/rules/` import nothing from `maplibre-gl`, `@deck.gl/*` or `src/render`, `src/editor`, `src/ui`, and reference no `window` or `document`; code outside `src/rules/` imports the engine only through `src/rules/index.ts`.
+
+**Windows: run Vitest from an uppercase drive letter.** Start the commands from `C:\...` (PowerShell) or `/c/...` (Git Bash). If the working directory is spelled with a lowercase `c:\` (as some editors open terminals), every test file fails with an error mentioning "reading 'config'". `cd` to the uppercase path and run again.
 
 ## Preview and screenshot
 
 - **Preview command:** `npm run dev`, then open http://localhost:5173. For the production bundle: `npm run build && npm run preview`, then http://localhost:4173.
 - **Screenshot command:** `npm run build && npm run check:browser`; the check writes `plot-studio.png` (1440 × 900) to the system temp folder and prints its path. There is no separate Playwright CLI step, because no Playwright browser is downloaded.
-- **Browser check** (`scripts/browser-check.mjs`): starts `vite preview` on port 4173, launches the locally installed Chrome headless with `chromium.launch({ channel: 'chrome' })` from `playwright-core`, opens `/?test`, waits for the map's `idle` event, fails on any console error, sets plot P1 and a 12 m road through the test hook, and asserts that the panel shows a 16,000 m² floor-area limit and both designs. It saves a screenshot to the system temp folder.
-- **Test hook:** only when the URL contains `?test`, `main.ts` exposes `window.__plotStudio = { map, dispatch }` so the check can drive the app without pixel-perfect clicks. Nothing else reads it.
+- **Browser check** (`scripts/browser-check.mjs`): starts its own `vite preview` on port 4180 (so it does not collide with a preview the developer already has open on 4173) and stops it when done, pass or fail. It launches the locally installed Chrome headless with `chromium.launch({ channel: 'chrome' })` from `playwright-core`, opens `/?test`, waits for `map.loaded()`, and fails on any console or page error, which also catches a crash in the interleaved deck.gl draw ([ADR-0020](DECISIONS.md#adr-0020-deckgl-interleaved-on-maplibre-6-through-a-compatibility-shim)). If the live tiles are slow and the map has not loaded in time, it reloads the page once before failing. It sets plot P1 and a 12 m road through the test hook and asserts the panel (16,000 m² floor-area limit, both designs and checklists, the design toggle, an invalid width keeping results, a moved vertex updating the panel), saves a screenshot, then clears the plot and repeats the path with real mouse clicks: four corners, a click on the first corner to close, a click on the road edge, and the width typed on the keyboard. It ends with a 390 px phone-width layout check and a second screenshot.
+- **Test hook:** only when the URL contains `?test`, `main.ts` exposes `window.__plotStudio = { map, dispatch }`. The check uses `map` to wait for loading and to turn plot coordinates into screen pixels for its clicks, and `dispatch` for the fast setup path and the vertex move. Nothing else reads it.
 
 ## Components
 
@@ -68,14 +70,14 @@ flowchart LR
 - **render**: `SceneRenderer` turns a `Scene` into pixels and answers "what is under this pixel". Hides deck.gl, layer order, colours, opacity, wireframes, picking radius.
 - **basemap**: creates the MapLibre map, keeps the worker-URL fix, restyles the style's `building-3d` layer from `render_height`, and fades it when a plot exists. Hides style and layer ids.
 - **editor**: a pure reducer (`editorReducer(state, event)`) plus a thin binding to map pointer events. Hides click-vs-drag, closing the ring, drag-pan toggling, the 50-vertex cap.
-- **app**: the store (state and `dispatch`), the frame scheduler and `buildScene(state, result)`. Composition happens in `main.ts`.
+- **app**: the store (state and `dispatch`), the frame scheduler, `toEvaluateInput(state)` (`src/app/input.ts`: the engine input derived from state, or `null` while the plot is open) and `buildScene(state, result)`. Composition happens in `main.ts`.
 - **ui**: the panel (rules table, checklists, floor tables, messages, road-width inputs, design toggle, legend) and number formatting.
 
 ## Seams
 
 | Seam | Interface | Live adapter | Fake |
 |---|---|---|---|
-| app to rules | `evaluate(input: EvaluateInput): EvaluateResult` | `src/rules/evaluate.ts` | `src/rules/fixture.ts` (canned result for P1, used to build the UI before the engine lands, and in scene tests) |
+| app to rules | `evaluate(input: EvaluateInput): EvaluateResult` | `src/rules/evaluate.ts` | `src/rules/fixture.ts` (canned result for P1; test-only, imported by tests such as the scene tests and never by app code) |
 | app to renderer | `SceneRenderer` | `src/render/deck-renderer.ts` | `src/render/recording-renderer.ts` (stores the last scene; returns scripted picks) |
 | rules to polygon library (internal) | `PolygonOps` | `src/rules/geo/clipper2-ops.ts` | none needed: the engine is tested end to end in Node |
 
@@ -105,12 +107,12 @@ export interface SceneRenderer {
 1. A pointer event reaches the editor binding, which asks `renderer.pick(x, y)` and `map.unproject` for a ground position, then dispatches an action (`addVertex`, `closePlot`, `moveVertex`, `toggleRoadEdge`, `clearPlot`). The panel dispatches `setRoadWidth` and `showDesign`.
 2. The store applies the action and notifies subscribers.
 3. The frame scheduler coalesces notifications: at most one recompute per `requestAnimationFrame`, always on the latest state.
-4. If the plot is closed, it calls `evaluate({ plot, roads, buildingType: 'condominium' })`. Roads without a valid width are left out.
+4. If the plot is closed, `toEvaluateInput(state)` builds `{ plot, roads, buildingType: 'condominium' }` and the scheduler calls `evaluate` with it. Roads without a valid width are left out.
 5. `buildScene(state, result)` picks the shown regime (A or B) and builds the `Scene`; `renderer.render(scene)` and `panel.render(state, result)` run in the same frame.
 
 ## Rules engine interface
 
-`src/rules/index.ts` exports `evaluate`, `parseRoadWidth`, the types below and nothing else. Results come back in longitude/latitude so callers never see the metric plane.
+`src/rules/index.ts` exports `evaluate`, `parseRoadWidth`, `ZONE_OUTLINE` (the ย.10-7 outline as a `Ring` in longitude/latitude, for drawing), the types below and nothing else. Results come back in longitude/latitude so callers never see the metric plane.
 
 ```ts
 export type LngLat = readonly [lng: number, lat: number];
@@ -156,6 +158,7 @@ export interface CheckLine {
   pass: boolean; reason?: string;
 }
 
+export const ZONE_OUTLINE: Ring;
 export function evaluate(input: EvaluateInput): EvaluateResult;
 export function parseRoadWidth(text: string): { ok: true; widthM: number } | { ok: false; message: string };
 ```
@@ -176,24 +179,27 @@ export function parseRoadWidth(text: string): { ok: true; widthM: number } | { o
 Both designs stack 3 m floors (S7) on one plate: the regime's ground step, shrunk evenly by `erode(base, t)`. Floor k is the plate intersected with step k's half-plane, so every floor lies inside its envelope step and above the ground footprint (open space is ground-level only, S3).
 
 - **Footprint cap:** `A - max(0.30 A, 0.04 F_target)` (AC-14, AC-15).
+- **Minimum floor plate** ([ADR-0021](DECISIONS.md#adr-0021-minimum-floor-plate-of-400-m-for-the-tower)): in both designs a floor whose area under the height plane would be below 400 m² is dropped, never drawn as a sliver. Trimming to meet a target never takes a floor below 400 m².
 - **Design A, wide low slab** ([ADR-0015](DECISIONS.md#adr-0015-concept-designs-are-a-wide-low-slab-and-a-slim-tower)): plate area = `min(cap, base area)`; `t` found by a secant search on area (bisection fallback, at most 8 erosions). Floors 1 to 7, whole floors only, keeping floors while the running total stays under 10,000 m² (AC-29).
-- **Design B, slim tower** ([ADR-0016](DECISIONS.md#adr-0016-design-b-slimness-rule)): target `F_target = min(8 A, 30,000 if the best qualifying road is 10 to under 18 m wide)` (AC-30, AC-35). Slim plate `P* = clamp(0.5 x allowed, 400, 1,500) m²`, never above `allowed = min(cap, base area)`. If the slim plate's stack reaches `F_target` within the envelope, use it; otherwise bisect `t` (at most 10 steps) for the smallest plate that does; if even the allowed plate falls short, use it and note that the envelope limits floor area. The top floor is trimmed back from the road side so the total meets `F_target` to the square metre.
+- **Design B, slim tower** ([ADR-0016](DECISIONS.md#adr-0016-design-b-slimness-rule)): target `F_target = min(8 A, 30,000 if the best qualifying road is 10 to under 18 m wide)` (AC-30, AC-35). Slim plate `P* = clamp(0.5 x allowed, 400, 1,500) m²`, never above `allowed = min(cap, base area)`. Stacks count only floors of at least 400 m². If the slim plate's stack reaches `F_target` within the envelope, use it; otherwise bisect `t` (at most 10 steps) for the smallest plate that does; if even the allowed plate falls short, use it, show the largest total it reaches and add a note that the envelope and the 400 m² minimum floor limit the floor area (the floor-area line still passes, since the total is under the limit). The excess over `F_target` is trimmed back from the road side starting at the top floor and moving down, never leaving a floor under 400 m², so the total meets `F_target` to the square metre.
 - **Rounding:** each floor's area is rounded to a whole m² once; the total is the integer sum and is the value used by every check (AC-32).
 - **Checklists re-measure the geometry** rather than echo the generator: setbacks by segment distances from the ground footprint to each plot edge, height plane from each floor's nearest vertex to the road line, FAR and open space from the integer totals. Open space = plot area minus footprint. The design assigns half of its open space as planted ground, so the permeable line shows an assumption, labelled as such (AC-33).
 - **Tower access** (AC-34, AC-36): passes if any road edge is at least 12 m long on a road at least 10 m wide (18 m when `F > 30,000`). A failing access line fails Design B but it is still generated and drawn.
 
 ## Rendering
 
-`deck-renderer.ts` owns one `MapboxOverlay({ interleaved: true })`, so our geometry is depth-tested against the map's 3D buildings. Layers, bottom to top:
+`deck-renderer.ts` owns one `MapboxOverlay({ interleaved: true })`, so our geometry is depth-tested against the map's 3D buildings. MapLibre 6 no longer exposes `map.transform`, which deck.gl 9.4.2 reads while drawing interleaved, so the renderer calls `ensureTransformShim(map)` before creating the overlay; it supplies `{ height }` from the canvas ([ADR-0020](DECISIONS.md#adr-0020-deckgl-interleaved-on-maplibre-6-through-a-compatibility-shim)). The constructor option `interleaved: false` is the fallback if a later upgrade breaks this. Layers, in draw order:
 
-| Layer | deck.gl type | Look |
-|---|---|---|
-| Zone outline | `PathLayer` | thin purple line; legend says "ย.10-7 outline (approximate)" (AC-02) |
-| Setback outline | `PathLayer` on the ground | solid orange line |
-| Envelope blocks | `SolidPolygonLayer`, extruded, wireframe | light blue, opacity about 0.2, edges visible |
-| Design floors | `SolidPolygonLayer`, extruded, wireframe, one polygon per floor | solid: teal when passing, red when failing; floor lines visible |
-| Plot edges | `PathLayer`, pickable, 8 px minimum width | white; road edges thick orange; hover yellow |
-| Vertex handles | `ScatterplotLayer`, pickable | white dots, 6 px minimum radius |
+| Layer | deck.gl type | Depth settings | Look |
+|---|---|---|---|
+| Zone outline | `PathLayer` | default | thin purple line; legend says "ย.10-7 outline (approximate)" (AC-02) |
+| Setback outline | `PathLayer` on the ground | default | solid orange line |
+| Design floors | `SolidPolygonLayer`, extruded, wireframe, one polygon per floor | default | solid: teal when passing, red when failing; floor lines visible |
+| Envelope blocks | `SolidPolygonLayer`, extruded, wireframe | `depthWriteEnabled: false`, drawn after the designs | light blue, opacity about 0.2, edges visible |
+| Plot edges | `PathLayer`, pickable, 8 px minimum width | `depthCompare: 'always'` | white; road edges thick orange; hover yellow |
+| Vertex handles | `ScatterplotLayer`, pickable | `depthCompare: 'always'` | white dots, 6 px minimum radius |
+
+The translucent envelope writes no depth and is drawn after the solid designs, so the design inside it stays visible through it. Plot edges and handles ignore depth so they stay visible and clickable when a building or the envelope is in front of them.
 
 Each block and floor is a ring at `z = baseM` with an elevation of the block height; the first rendering step verifies that deck.gl 9.4 extrudes from the ring's z and falls back to separate base offsets if not. Basemap fades buildings to light grey at about 35% opacity once a plot is closed, so ours read first. The design toggle shows one regime's envelope and design at a time; both checklists stay in the panel.
 
@@ -244,15 +250,16 @@ src/
   main.ts                     composition root; keeps setWorkerUrl; ?test hook
   config.ts                   map settings and attribution
   structure.test.ts           import rules for the module boundaries
-  app/        store.ts  scheduler.ts  scene.ts (buildScene)
+  app/        store.ts  scheduler.ts  input.ts (toEvaluateInput)  scene.ts (buildScene)
   basemap/    basemap.ts
   editor/     editor-reducer.ts  bind-pointer.ts
   render/     scene-types.ts  deck-renderer.ts  recording-renderer.ts  colours.ts
   rules/      index.ts  types.ts  evaluate.ts  validate.ts  regulations.ts  zone.ts
-              envelope.ts  designs.ts  checklist.ts  road-width.ts  fixture.ts
+              envelope.ts  designs.ts  checklist.ts  road-width.ts
+              fixture.ts  test-helpers.ts   (test-only: imported by tests, never by app code)
               geo/  local-plane.ts  kernel.ts  polygon-ops.ts  clipper2-ops.ts
               data/ zone-y10-7.geo.json   (hand-traced, properties mark it approximate)
-  ui/         panel.ts  format.ts
+  ui/         panel.ts  dom.ts  format.ts
   style.css
 ```
 
@@ -292,7 +299,25 @@ None.
 2. deck.gl rendering of the envelope and both designs on the map, then plot drawing and the road-edge click.
 3. Panel, live vertex dragging, the zone outline file.
 
-There is no separate design round: slice 1 and 2 together are the prototype the project owner reviews. This document stays `Status: DRAFT` until the owner accepts that slice; then it is frozen, with an `## Expensive to change` section.
+There was no separate design round: steps 1 to 3 together were the prototype the project owner reviewed. The owner accepted that slice on 2026-12-04 and this document was frozen.
+
+Next, before further features:
+
+1. Hide or cut the existing OpenStreetMap buildings that stand inside the drawn plot, so they do not show through the envelope and designs.
+2. While drawing, show a rubber-band line from the last corner to the cursor.
+3. Fix the buildable-area checklist wording, which currently reads "Required at least 1 m²"; it should say that a buildable area must exist.
+4. Apply the 400 m² minimum floor plate of [ADR-0021](DECISIONS.md#adr-0021-minimum-floor-plate-of-400-m-for-the-tower) in `src/rules/designs.ts`; the accepted slice predates it.
+
+## Expensive to change
+
+| Item | Why it is expensive |
+|---|---|
+| `evaluate` input and output types (`EvaluateInput`, `EvaluateResult` and the types under [Rules engine interface](#rules-engine-interface)) | Every caller (store, scheduler, `buildScene`, panel, browser check) and most tests are written against them. Adding an optional field is cheap; renaming or reshaping one touches every layer. |
+| The `SceneRenderer` seam (`Scene`, `PickTarget`, `render`, `pick`, `destroy`) | It is what keeps deck.gl inside one file and would let three.js replace it. The editor depends on `pick`; a change here means a change in the editor, `buildScene`, the recording renderer and their tests. |
+| Local tangent plane plus Clipper2 on integer millimetres ([ADR-0017](DECISIONS.md#adr-0017-metric-geometry-in-a-local-tangent-plane-on-the-wgs84-ellipsoid), [ADR-0018](DECISIONS.md#adr-0018-geometry-clipper2-in-a-local-metric-plane-plus-a-small-hand-written-kernel)) | Every area, setback and height number in the engine and its tests (P1 at exactly 2,000 m², the 1,064 m² inset) depends on this projection, its tolerances and millimetre rounding. Changing either one shifts results and means re-checking every expected value. |
+| deck.gl interleaved on MapLibre with the transform shim ([ADR-0020](DECISIONS.md#adr-0020-deckgl-interleaved-on-maplibre-6-through-a-compatibility-shim)) | Occlusion behind real buildings depends on it, and it rests on an internal property deck.gl reads. Versions are pinned; any upgrade of either library must pass the browser check before it lands. |
+| The data in `src/rules/regulations.ts` | It is the single source of every legal number with its clause reference. Changing the plan modelled (2013 versus the 2026 draft, [ADR-0001](DECISIONS.md#adr-0001-model-the-2013-comprehensive-plan-not-the-2026-draft)) or adding zones changes the rules table, the expected values in most tests and the sources shown to users. |
+| Hosting as a static bundle with no backend | No API key, account or server exists anywhere; adding a backend later means a new deployment, configuration and security review. |
 
 ## Deliberately simple or left out
 
