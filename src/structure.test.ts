@@ -133,4 +133,16 @@ describe('stand-in code already removed', () => {
     expect(lines.slice(Math.max(0, call - 4), call + 1).join('\n')).not.toContain(MARKER);
     expect(read('ui/panel.ts')).not.toMatch(new RegExp(`${MARKER}[^\\n]*(?:longest edge|suggest)`, 'i'));
   });
+
+  it('the example plots sit on real sites: each is described with the OpenStreetMap way it faces, not as a bare rectangle', () => {
+    const text = read('app/examples.ts');
+    const blocks = text.split(/\r?\n {2}\{\r?\n/).slice(1);
+    expect(blocks).toHaveLength(3);
+    for (const block of blocks) {
+      const comment = block.split("id: '")[0];
+      expect(comment, block.slice(0, 80)).toMatch(/OpenStreetMap way \d{6,}/);
+    }
+    expect(text).not.toContain('Five corners with the south-east corner cut off');
+    expect(text).toContain('exampleSiteProblems');
+  });
 });

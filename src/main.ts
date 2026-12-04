@@ -4,7 +4,8 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import './style.css';
 import { frameTarget } from './app/camera';
-import { watchPlotClose } from './app/road-suggestion';
+import { exampleSiteProblems, findExample } from './app/examples';
+import { paddedBounds, watchPlotClose } from './app/road-suggestion';
 import { createScheduler } from './app/scheduler';
 import type { Frame } from './app/scheduler';
 import { buildScene } from './app/scene';
@@ -33,6 +34,8 @@ declare global {
       roads: () => EditorState['roads'];
       /** Makes the next rules-engine call throw once, so the browser check can see the error state (AC-88). */
       failNextEvaluate: () => void;
+      /** What is wrong with an example's site against the map tiles now loaded, as sentences; [] when it is good. */
+      exampleSiteProblems: (id: string) => string[];
     };
   }
 }
@@ -139,6 +142,11 @@ if (testMode) {
     roads: () => store.getState().editor.roads,
     failNextEvaluate: () => {
       failNext = true;
+    },
+    exampleSiteProblems: (id) => {
+      const example = findExample(id);
+      if (!example) throw new Error(`no example ${id}`);
+      return exampleSiteProblems(example, basemap.roadLines(paddedBounds(example.vertices)), basemap.buildingOutlines(paddedBounds(example.vertices)));
     },
   };
 }

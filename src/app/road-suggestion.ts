@@ -81,7 +81,7 @@ export function suggestRoadEdge(plot: Ring, roads: readonly RoadLine[]): number 
 }
 
 /** The plot's bounding box grown by the query padding, as [southwest, northeast]. */
-function paddedBounds(plot: Ring): [LngLat, LngLat] {
+export function paddedBounds(plot: Ring): [LngLat, LngLat] {
   const lngs = plot.map((p) => p[0]);
   const lats = plot.map((p) => p[1]);
   const south = Math.min(...lats);

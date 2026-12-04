@@ -34,7 +34,7 @@ vi.mock('maplibre-gl', () => ({
   },
 }));
 
-const { createBasemap, createStatusMachine, roadLinesFromFeatures } = await import('./basemap');
+const { buildingOutlinesFromFeatures, createBasemap, createStatusMachine, roadLinesFromFeatures } = await import('./basemap');
 import type { TileFeature } from './basemap';
 
 type Listener = (event?: { error?: unknown; sourceId?: string }) => void;
@@ -191,5 +191,43 @@ describe('road lines from the map tiles', () => {
     const { roadLines } = basemap;
     expect(roadLines(BOUNDS)).toEqual([inside]);
     expect(tileFeatures.calls).toEqual([['openmaptiles', { sourceLayer: 'transportation' }]]);
+  });
+});
+
+// AC-93: the building outlines the example-site check reads from the tiles.
+describe('building outlines from the map tiles', () => {
+  const BOUNDS: [[number, number], [number, number]] = [[100.5, 13.7], [100.51, 13.71]];
+  const square = [[100.502, 13.702], [100.503, 13.702], [100.503, 13.703], [100.502, 13.703], [100.502, 13.702]];
+  const feature = (geometry: TileFeature['geometry']): TileFeature => ({ properties: {}, geometry });
+
+  it('AC-93 returns the outer ring without its closing point and ignores holes', () => {
+    const hole = [[100.5022, 13.7022], [100.5023, 13.7022], [100.5023, 13.7023], [100.5022, 13.7022]];
+    expect(buildingOutlinesFromFeatures([feature({ type: 'Polygon', coordinates: [square, hole] })], BOUNDS)).toEqual([square.slice(0, 4)]);
+  });
+
+  it('AC-93 returns every polygon of a MultiPolygon and drops lines, points and rings with fewer than three points', () => {
+    const other = [[100.505, 13.705], [100.506, 13.705], [100.506, 13.706], [100.505, 13.705]];
+    const multi = feature({ type: 'MultiPolygon', coordinates: [[square], [other]] });
+    expect(buildingOutlinesFromFeatures([multi], BOUNDS)).toEqual([square.slice(0, 4), other.slice(0, 3)]);
+    expect(buildingOutlinesFromFeatures([feature({ type: 'LineString', coordinates: square }), feature({ type: 'Point', coordinates: [100.502, 13.702] })], BOUNDS)).toEqual([]);
+    expect(buildingOutlinesFromFeatures([feature({ type: 'Polygon', coordinates: [[[100.502, 13.702], [100.503, 13.702]]] })], BOUNDS)).toEqual([]);
+  });
+
+  it('AC-93 keeps only outlines whose bounding box meets the bounds', () => {
+    const far = square.map(([lng, lat]) => [lng + 0.1, lat]);
+    expect(buildingOutlinesFromFeatures([feature({ type: 'Polygon', coordinates: [far] })], BOUNDS)).toEqual([]);
+    expect(buildingOutlinesFromFeatures([], BOUNDS)).toEqual([]);
+  });
+
+  it('AC-93 asks the tile source for the building layer and returns [] before the style has loaded', () => {
+    tileFeatures.calls.length = 0;
+    tileFeatures.list = [feature({ type: 'Polygon', coordinates: [square] })];
+    const basemap = createBasemap({ clientWidth: 0 } as unknown as HTMLElement);
+    expect(basemap.buildingOutlines(BOUNDS)).toEqual([]);
+    expect(tileFeatures.calls).toEqual([]);
+    (basemap.map as unknown as { handlers: Map<string, () => void> }).handlers.get('load')?.();
+    const { buildingOutlines } = basemap;
+    expect(buildingOutlines(BOUNDS)).toEqual([square.slice(0, 4)]);
+    expect(tileFeatures.calls).toEqual([['openmaptiles', { sourceLayer: 'building' }]]);
   });
 });

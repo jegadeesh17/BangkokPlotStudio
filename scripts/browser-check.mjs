@@ -515,6 +515,51 @@ async function checkRoadSuggestion(browser) {
   await page.context().close();
 }
 
+// AC-70 and AC-93 against the live map: the three examples are offered by label, and each one, once loaded, sits on land that no
+// mapped road or building covers, beside a street its road edge faces. The page reads the tiles the map has loaded, so if the
+// area's tiles do not arrive in time (or the map is still without road lines) the example's site check is skipped with a warning.
+// Only a real crossing, overlap or edge that faces no street fails.
+const EXAMPLE_LABELS = [
+  ['regular', 'Regular plot'],
+  ['corner', 'Corner plot'],
+  ['narrow', 'Narrow road'],
+];
+const NO_ROAD_LINES = /^No road lines were available/;
+async function checkExampleSites(browser) {
+  let page;
+  try {
+    page = await openApp(browser, { width: 1440, height: 900 });
+  } catch (error) {
+    if (error?.name !== 'TimeoutError') throw error;
+    skip('AC-93: the map tiles did not load in time, so no example site was checked against the map');
+    return;
+  }
+  const buttons = await page.locator('[data-action="example"]').allInnerTexts();
+  check(JSON.stringify(buttons) === JSON.stringify(EXAMPLE_LABELS.map(([, label]) => label)), `the examples control offers "Regular plot", "Corner plot" and "Narrow road" (${JSON.stringify(buttons)}) (AC-70)`);
+  for (const [id, label] of EXAMPLE_LABELS) {
+    await page.locator(`[data-example="${id}"]`).click();
+    await page.waitForFunction(() => !/Draw your plot/.test(document.querySelector('#panel')?.innerText ?? ''), null, { timeout: 10_000 });
+    check(/Road width/.test(await panelText(page)), `${label} loads as a closed plot with its road widths (AC-71)`);
+    await cameraSettled(page);
+    await settle(page);
+    const loaded = await eventually(() => page.evaluate(() => window.__plotStudio.map.loaded()), Boolean, 30_000);
+    const problems = await eventually(
+      () => page.evaluate((exampleId) => window.__plotStudio.exampleSiteProblems(exampleId), id),
+      (list) => !(list.length === 1 && NO_ROAD_LINES.test(list[0])),
+      loaded ? 20_000 : 45_000,
+    );
+    const shot = join(SHOT_DIR, `plot-studio-example-${id}.png`);
+    await page.screenshot({ path: shot });
+    console.log(`screenshot: ${shot}`);
+    if (problems.length === 1 && NO_ROAD_LINES.test(problems[0])) {
+      skip(`AC-93: no road lines came from the map tiles in time, so the ${label} site was not checked`);
+      continue;
+    }
+    check(problems.length === 0, `${label} sits on open land beside a mapped street${problems.length ? `: ${problems.join(' ')}` : ''} (AC-93)`);
+  }
+  await page.context().close();
+}
+
 // Building type and Thai land units, on plot P1 with a 12 m road (AC-40, AC-41, AC-44, AC-48, AC-66, AC-69). Its own page.
 async function checkBuildingTypeAndThaiUnits(browser) {
   const page = await openApp(browser, { width: 1440, height: 900 });
@@ -1296,6 +1341,7 @@ async function main() {
 
     await checkPanelStates(browser);
     await checkRoadSuggestion(browser);
+    await checkExampleSites(browser);
     await checkBuildingTypeAndThaiUnits(browser);
     await checkRuleStepper(browser);
     await checkMapFailure(browser);

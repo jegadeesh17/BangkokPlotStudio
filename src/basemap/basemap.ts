@@ -2,7 +2,7 @@
 import { Map as MaplibreMap, NavigationControl } from 'maplibre-gl';
 import type { FilterSpecification } from 'maplibre-gl';
 import { ATTRIBUTION, MAP_SETTINGS, startZoomFor } from '../config';
-import type { LngLat } from '../rules';
+import type { LngLat, Ring } from '../rules';
 
 // 3D building layer that ships in the OpenFreeMap "liberty" style, and the id of our fallback if it ever goes away.
 const STYLE_BUILDING_LAYER_ID = 'building-3d';
@@ -46,11 +46,18 @@ export interface Basemap {
    * Segments cut at tile borders may come back twice; that does no harm to the matching.
    */
   roadLines(bounds: readonly [LngLat, LngLat]): LngLat[][];
+  /**
+   * The outer outlines of the mapped buildings that meet the bounds, given as [southwest, northeast], without the closing point.
+   * Reads the tile source, not the drawn layer, so buildings the plot mask hides are still returned. [] before the style has
+   * loaded or while the area's tiles are missing.
+   */
+  buildingOutlines(bounds: readonly [LngLat, LngLat]): Ring[];
 }
 
 // The vector tile source and layer that hold road centrelines in the OpenMapTiles schema OpenFreeMap serves.
 const TILE_SOURCE_ID = 'openmaptiles';
 const ROAD_LAYER = 'transportation';
+const BUILDING_LAYER = 'building';
 const ROAD_CLASSES = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service']);
 
 /** The part of a tile feature the road filter reads. */
@@ -88,6 +95,32 @@ export function roadLinesFromFeatures(features: readonly TileFeature[], bounds: 
     lines.push(...kept);
   }
   return lines;
+}
+
+/** The outer ring of a Polygon, or of each polygon of a MultiPolygon, as plain points without the closing duplicate. */
+function outerRings(geometry: TileFeature['geometry']): Ring[] {
+  const polygons = geometry.type === 'Polygon' ? [geometry.coordinates] : geometry.type === 'MultiPolygon' && Array.isArray(geometry.coordinates) ? geometry.coordinates : [];
+  const rings: Ring[] = [];
+  for (const polygon of polygons) {
+    if (!Array.isArray(polygon)) continue;
+    const ring = asLine(polygon[0]);
+    const closed = ring.length > 1 && ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1];
+    const points = closed ? ring.slice(0, -1) : ring;
+    if (points.length >= 3) rings.push(points);
+  }
+  return rings;
+}
+
+/** The outer outlines of the building features whose bounding box meets `bounds` ([southwest, northeast]); holes are ignored. */
+export function buildingOutlinesFromFeatures(features: readonly TileFeature[], bounds: readonly [LngLat, LngLat]): Ring[] {
+  const [[west, south], [east, north]] = bounds;
+  return features
+    .flatMap((feature) => outerRings(feature.geometry))
+    .filter((ring) => {
+      const lngs = ring.map((p) => p[0]);
+      const lats = ring.map((p) => p[1]);
+      return !(Math.max(...lngs) < west || Math.min(...lngs) > east || Math.max(...lats) < south || Math.min(...lats) > north);
+    });
 }
 
 // MapLibre's `within` only tests points and lines, so it can never match a building polygon. `distance` accepts polygons
@@ -256,6 +289,10 @@ export function createBasemap(container: string | HTMLElement): Basemap {
     roadLines(bounds) {
       if (!styleLoaded) return [];
       return roadLinesFromFeatures(map.querySourceFeatures(TILE_SOURCE_ID, { sourceLayer: ROAD_LAYER }), bounds);
+    },
+    buildingOutlines(bounds) {
+      if (!styleLoaded) return [];
+      return buildingOutlinesFromFeatures(map.querySourceFeatures(TILE_SOURCE_ID, { sourceLayer: BUILDING_LAYER }), bounds);
     },
   };
 }
