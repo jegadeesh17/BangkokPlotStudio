@@ -81,7 +81,7 @@ function checklist(id: 'A' | 'B', total: number, footprint: number, heightM: num
   const open = PLOT_AREA_M2 - footprint;
   const requiredOpen = Math.max(0.3 * PLOT_AREA_M2, 0.04 * total);
   const lines: CheckLine[] = [
-    line({ ruleId: 'buildable-area', label: 'Buildable area after setbacks', required: { comparator: '>=', value: 1, unit: 'm2' }, achieved: { value: id === 'A' ? 1496 : 1064, unit: 'm2' } }),
+    line({ ruleId: 'buildable-area', label: 'Buildable area after setbacks (a floor needs at least 400 m²)', required: { comparator: '>=', value: 400, unit: 'm2' }, achieved: { value: id === 'A' ? 1496 : 1064, unit: 'm2' } }),
     line({ ruleId: 'setbacks', label: 'Setback from plot boundary', required: { comparator: '>=', value: id === 'A' ? 3 : 6, unit: 'm' }, achieved: { value: id === 'A' ? 3 : 6, unit: 'm' } }),
     line({ ruleId: 'building-line', label: 'Road setback (building line or regime setback, the larger)', required: { comparator: '>=', value: id === 'A' ? 3 : 6, unit: 'm' }, achieved: { value: id === 'A' ? 3 : 6, unit: 'm' } }),
     line({ ruleId: 'height-plane', label: 'Height above the height plane', required: { comparator: '<=', value: 0, unit: 'm' }, achieved: { value: 0, unit: 'm' } }),

@@ -5,7 +5,7 @@ import type { XY } from './geo/local-plane';
 import { shapeToMultiPolygon } from './geo/polygon-ops';
 import type { Shape } from './geo/polygon-ops';
 import type { DesignDraft } from './designs';
-import { FRONTAGE_TOLERANCE_M, floorAreaLimit } from './designs';
+import { FRONTAGE_TOLERANCE_M, MIN_FLOOR_PLATE_M2, floorAreaLimit } from './designs';
 import type { EnvelopeGeometry, PlanContext } from './envelope';
 import {
   A_MAX_FLOOR_AREA_M2,
@@ -73,11 +73,17 @@ export function buildDesign(ctx: PlanContext, env: EnvelopeGeometry, draft: Desi
   const groundArea = env.steps[0]?.areaM2 ?? 0;
   checklist.push({
     ruleId: 'buildable-area',
-    label: 'Buildable area after setbacks',
-    required: { comparator: '>=', value: 1, unit: 'm2' },
+    label: `Buildable area after setbacks (a floor needs at least ${MIN_FLOOR_PLATE_M2} m²)`,
+    required: { comparator: '>=', value: MIN_FLOOR_PLATE_M2, unit: 'm2' },
     achieved: { value: groundArea, unit: 'm2' },
     pass: env.buildable && floors.length > 0,
-    ...(env.buildable && floors.length > 0 ? {} : { reason: 'No buildable area: the setbacks leave nothing to build on.' }),
+    ...(env.buildable && floors.length > 0
+      ? {}
+      : {
+          reason: env.buildable
+            ? `No floor of at least ${MIN_FLOOR_PLATE_M2} m² fits: ${fmt(groundArea)} m² is left after the setbacks and the open-space rule.`
+            : 'No buildable area: the setbacks leave nothing to build on.',
+        }),
   });
 
   const tower = accessLine(ctx, totalFloorAreaM2);

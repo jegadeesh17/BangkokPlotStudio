@@ -91,12 +91,21 @@ describe('AC-25: no buildable area', () => {
     }
   });
 
-  it('10 m x 20 m is buildable for A only, so only B fails', () => {
-    const ok = expectOk(run(rectangle(10, 20), south(12)));
+  it('12 m x 80 m is buildable for A only, so only B fails', () => {
+    const ok = expectOk(run(rectangle(12, 80), south(12)));
     expect(ok.regimes.A.envelope.buildable).toBe(true);
     expect(ok.regimes.B.envelope.buildable).toBe(false);
     expect(ok.regimes.B.design.pass).toBe(false);
     expect(ok.regimes.A.design.floors.length).toBeGreaterThan(0);
+  });
+
+  it('ADR-0021: 10 m x 20 m leaves 56 m2 after the setbacks, too small for a 400 m2 floor, so A has no floors and fails', () => {
+    const ok = expectOk(run(rectangle(10, 20), south(12)));
+    expect(ok.regimes.A.envelope.buildable).toBe(true);
+    expect(ok.regimes.A.design.floors).toEqual([]);
+    expect(ok.regimes.A.design.pass).toBe(false);
+    expect(ok.regimes.A.design.checklist.find((c) => c.ruleId === 'buildable-area')?.reason).toContain('400 m²');
+    expect(ok.regimes.B.design.pass).toBe(false);
   });
 
   it('an exact 6 m wide plot leaves nothing under the 3 m setback', () => {

@@ -2,7 +2,7 @@
 import { distanceRange, pathsAreaAbove } from './geo/kernel';
 import { shapePerimeter } from './geo/polygon-ops';
 import type { Shape } from './geo/polygon-ops';
-import { MIN_BUILDABLE_AREA_M2, stepStartDistanceM } from './envelope';
+import { stepStartDistanceM } from './envelope';
 import type { EnvelopeGeometry, PlanContext } from './envelope';
 import {
   A_MAX_FLOOR_AREA_M2,
@@ -16,9 +16,12 @@ import {
 } from './regulations';
 import type { ValidRoad } from './validate';
 
+/** No floor of either design is smaller than this (ADR-0021): about the smallest floor a lift and stair core can serve. */
+export const MIN_FLOOR_PLATE_M2 = 400;
+
 // Design B slim-plate constants (ADR-0016).
 export const SLIM_PLATE_SHARE = 0.5;
-export const SLIM_PLATE_MIN_M2 = 400;
+export const SLIM_PLATE_MIN_M2 = MIN_FLOOR_PLATE_M2;
 export const SLIM_PLATE_MAX_M2 = 1500;
 
 /** Search slack: millimetre rounding in the final geometry can cost up to 1 m2 in total. */
@@ -128,14 +131,14 @@ function maxStepCount(env: EnvelopeGeometry): number {
   return env.steps.length;
 }
 
-/** Area-only stack: the plate's area inside each step's height-plane half-plane, floor by floor. */
+/** Area-only stack: the plate's area inside each step's height-plane half-plane, floor by floor, stopping at the first floor under the minimum. */
 function stackAreas(ctx: PlanContext, plate: Shape, stepCount: number): number[] {
   const line = ctx.governing.line;
   const w = ctx.governing.widthM;
   const areas: number[] = [];
   for (let k = 1; k <= stepCount; k++) {
     const a = pathsAreaAbove(plate, line, stepStartDistanceM(k, w));
-    if (a < MIN_BUILDABLE_AREA_M2) break;
+    if (Math.round(a) < MIN_FLOOR_PLATE_M2) break;
     areas.push(a);
   }
   return areas;
@@ -159,7 +162,7 @@ const EMPTY_DRAFT = (id: 'A' | 'B', targetFloorAreaM2: number, notes: string[]):
   notes,
 });
 
-/** Design A: the widest allowed plate, floors 1 to 7, whole floors only, total floor area under 10,000 m2. */
+/** Design A: the widest allowed plate, floors 1 to 7, whole floors of at least 400 m2, total floor area under 10,000 m2. */
 export function generateDesignA(ctx: PlanContext, env: EnvelopeGeometry): DesignDraft {
   const target = Math.min(FAR_LIMIT * ctx.plotAreaM2, A_TARGET_FLOOR_AREA_M2);
   const ground = env.steps[0];
@@ -171,7 +174,7 @@ export function generateDesignA(ctx: PlanContext, env: EnvelopeGeometry): Design
   for (let k = 1; k <= maxStepCount(env); k++) {
     const shape = floorShape(ctx, plate, k);
     const areaM2 = Math.round(ctx.ops.area(shape));
-    if (areaM2 < MIN_BUILDABLE_AREA_M2 || total + areaM2 >= A_MAX_FLOOR_AREA_M2) break;
+    if (areaM2 < MIN_FLOOR_PLATE_M2 || total + areaM2 >= A_MAX_FLOOR_AREA_M2) break;
     floors.push({ level: k, shape, areaM2 });
     total += areaM2;
   }
@@ -200,13 +203,12 @@ export function generateDesignB(ctx: PlanContext, env: EnvelopeGeometry): Design
 
   const slim = plateForArea(ctx, base, slimPlateAreaM2(allowed));
   let plate = slim.shape;
+  let limited = false;
   if (reachable(plate) < target) {
     const largest = plateForArea(ctx, base, allowed);
     if (reachable(largest.shape) < target) {
       plate = largest.shape;
-      notes.push(
-        `The height plane and setbacks limit this tower to ${Math.round(reachable(plate)).toLocaleString('en-US')} m² of floor area, below the ${target.toLocaleString('en-US')} m² the rules would allow.`,
-      );
+      limited = true;
     } else {
       // Bisect the erosion distance between the largest allowed plate (reaches the target) and the slim plate (does not).
       let lo = largest.t;
@@ -224,25 +226,43 @@ export function generateDesignB(ctx: PlanContext, env: EnvelopeGeometry): Design
       }
     }
   }
-  return { id: 'B', floors: stackToTarget(ctx, plate, stepCount, target), targetFloorAreaM2: target, notes };
+  const floors = stackToTarget(ctx, plate, stepCount, target);
+  if (limited && floors.reduce((s, f) => s + f.areaM2, 0) < target) {
+    const reached = floors.reduce((s, f) => s + f.areaM2, 0);
+    notes.push(
+      `The height plane, the setbacks and the ${MIN_FLOOR_PLATE_M2} m² minimum floor limit this tower to ${reached.toLocaleString('en-US')} m² of floor area, below the ${target.toLocaleString('en-US')} m² the rules would allow.`,
+    );
+  }
+  return { id: 'B', floors, targetFloorAreaM2: target, notes };
 }
 
-/** Stacks floors until the whole-m2 running total reaches the target, trimming the top floor from the road side. */
+/**
+ * Stacks whole floors (each at least 400 m2) until the running total reaches the target, then trims the excess from the
+ * road side, top floor first and downwards, never taking a floor under 400 m2. A floor never overhangs the one below it:
+ * a lower floor is only trimmed once every floor above it is at the minimum.
+ */
 function stackToTarget(ctx: PlanContext, plate: Shape, stepCount: number, target: number): FloorDraft[] {
   const floors: FloorDraft[] = [];
   let total = 0;
   for (let k = 1; k <= stepCount && total < target; k++) {
-    let shape = floorShape(ctx, plate, k);
-    let areaM2 = Math.round(ctx.ops.area(shape));
-    if (areaM2 < MIN_BUILDABLE_AREA_M2) break;
-    const needed = target - total;
-    if (areaM2 > needed) {
-      shape = trimFromRoadSide(ctx, shape, needed);
-      areaM2 = Math.round(ctx.ops.area(shape));
-    }
+    const shape = floorShape(ctx, plate, k);
+    const areaM2 = Math.round(ctx.ops.area(shape));
+    if (areaM2 < MIN_FLOOR_PLATE_M2) break;
     floors.push({ level: k, shape, areaM2 });
     total += areaM2;
   }
+  let excess = total - target;
+  for (let i = floors.length - 1; i >= 0 && excess > 0; i--) {
+    const floor = floors[i]!;
+    const cut = Math.min(excess, floor.areaM2 - MIN_FLOOR_PLATE_M2);
+    if (cut <= 0) continue;
+    const shape = trimFromRoadSide(ctx, floor.shape, floor.areaM2 - cut);
+    const areaM2 = Math.round(ctx.ops.area(shape));
+    excess -= floor.areaM2 - areaM2;
+    floors[i] = { level: floor.level, shape, areaM2 };
+  }
+  // Only reachable when every floor is already at the minimum: drop the top floor, which lands below the target.
+  if (excess > 0) floors.pop();
   return floors;
 }
 

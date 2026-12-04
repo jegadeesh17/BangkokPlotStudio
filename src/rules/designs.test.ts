@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { MIN_FLOOR_PLATE_M2 } from './designs';
 import { boundsM, expectOk, plotFromMetres, rectangle, run, TEST_ORIGIN } from './test-helpers';
 import type { CheckLine, Design, EvaluateResult, RoadInput } from './types';
 
@@ -270,6 +271,89 @@ describe('design generation edge cases', () => {
     const ok = expectOk(run(rectangle(15, 20), south(12)));
     for (const r of [ok.regimes.A, ok.regimes.B]) {
       expect(r.design.totalFloorAreaM2).toBeLessThanOrEqual(8 * ok.plot.areaM2 + 0.01);
+    }
+  });
+});
+
+describe('ADR-0021: minimum floor plate of 400 m2', () => {
+  it('pins the constant at 400 m2', () => {
+    expect(MIN_FLOOR_PLATE_M2).toBe(400);
+  });
+
+  for (const roadWidthM of [6, 12, 20]) {
+    describe(`P1 on a ${roadWidthM} m road`, () => {
+      const { A, B } = designs(run(rectangle(40, 50), south(roadWidthM)));
+
+      it('every floor of both designs is at least 400 m2, and the sums match the totals (AC-32)', () => {
+        for (const d of [A, B]) {
+          expect(d.floors.length).toBeGreaterThan(0);
+          for (const f of d.floors) expect(f.areaM2).toBeGreaterThanOrEqual(400);
+          expect(d.floors.reduce((s, f) => s + f.areaM2, 0)).toBe(d.totalFloorAreaM2);
+          expect(line(d, 'far').achieved.value).toBe(d.totalFloorAreaM2);
+        }
+      });
+
+      it('B still reaches 8 x 2,000 = 16,000 m2 (AC-30), with the tower line passing', () => {
+        expect(B.totalFloorAreaM2).toBe(16000);
+        expect(line(B, 'tower').pass).toBe(true);
+        expect(B.notes.join(' ')).not.toContain('minimum floor');
+      });
+
+      it('floors never overhang the floor below and shrink or stay equal going up', () => {
+        for (const d of [A, B]) {
+          for (let i = 1; i < d.floors.length; i++) {
+            expect(d.floors[i]!.areaM2).toBeLessThanOrEqual(d.floors[i - 1]!.areaM2);
+            const below = boundsM(d.floors[i - 1]!.footprint);
+            const above = boundsM(d.floors[i]!.footprint);
+            expect(above.minY).toBeGreaterThanOrEqual(below.minY - 0.01);
+            expect(above.minX).toBeGreaterThanOrEqual(below.minX - 0.01);
+            expect(above.maxX).toBeLessThanOrEqual(below.maxX + 0.01);
+            expect(above.maxY).toBeLessThanOrEqual(below.maxY + 0.01);
+          }
+        }
+      });
+    });
+  }
+
+  it('B on a 12 m road no longer ends in slivers: its top floors are at least 400 m2', () => {
+    const { B } = designs(run(rectangle(40, 50), south(12)));
+    expect(Math.min(...B.floors.map((f) => f.areaM2))).toBeGreaterThanOrEqual(400);
+  });
+
+  it('A drops a floor that the height plane cuts under 400 m2', () => {
+    // On a 6 m road the 1,400 m2 plate is cut by the height plane, so no sliver is drawn above it.
+    const { A } = designs(run(rectangle(40, 50), south(6)));
+    expect(A.floors.every((f) => f.areaM2 >= 400)).toBe(true);
+  });
+
+  it('when even the largest plate cannot reach the target, B shows what it reaches with a note, and the floor-area line passes', () => {
+    const { B } = designs(run(rectangle(60, 22), south(10)));
+    expect(B.totalFloorAreaM2).toBeLessThan(8 * 60 * 22);
+    for (const f of B.floors) expect(f.areaM2).toBeGreaterThanOrEqual(400);
+    const note = B.notes.find((n) => n.includes('minimum floor'));
+    expect(note).toBeDefined();
+    expect(note).toContain(B.totalFloorAreaM2.toLocaleString('en-US'));
+    expect(line(B, 'tower').pass).toBe(true);
+    expect(B.floors.reduce((s, f) => s + f.areaM2, 0)).toBe(B.totalFloorAreaM2);
+  });
+
+  it('a plot too small for a 400 m2 floor gives no floors and a clear reason, not a sliver', () => {
+    const ok = expectOk(run(rectangle(20, 30), south(12)));
+    for (const r of [ok.regimes.A, ok.regimes.B]) {
+      expect(r.design.floors).toEqual([]);
+      expect(r.design.pass).toBe(false);
+    }
+  });
+
+  it('checklist: the buildable-area line reads naturally and no longer says "1 m²"', () => {
+    const { A, B } = designs(run(rectangle(40, 50), south(12)));
+    for (const d of [A, B]) {
+      const l = line(d, 'buildable-area');
+      expect(l.label).not.toContain('1 m²');
+      expect(l.label).toContain('400 m²');
+      expect(l.required).toEqual({ comparator: '>=', value: 400, unit: 'm2' });
+      expect(l.achieved.value).toBeGreaterThanOrEqual(400);
+      expect(l.pass).toBe(true);
     }
   });
 });
