@@ -89,6 +89,7 @@ The app is a static Vite build hosted on Vercel, with no server and no environme
 - Open space counts at ground level only, and the permeable share is an allocation, not a landscape design.
 - Plot walls are assumed to have openings, so the stricter low-rise setback applies to Design A.
 - The designs are massing studies (extruded floor plates), not architectural plans.
+- Known interface issues: the top of a tall Design B tower can be cut off by the camera; a single map tile that fails after loading shows the full-screen map error; the open legend on a phone can overlap the map credits; drawing needs a mouse or touch screen (no keyboard drawing yet).
 - This is not legal advice. Check the Thai-language regulations and a licensed architect or the BMA before you rely on any number.
 
 **Not yet built**
@@ -107,6 +108,7 @@ The app is a static Vite build hosted on Vercel, with no server and no environme
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): the stack, components, data flow, test strategy and setup requirements.
 - [docs/DECISIONS.md](docs/DECISIONS.md): the architecture decision records, one per call, with the alternatives we rejected.
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): build settings, the Vercel steps, the public URL check and rollback.
+- [CHANGELOG.md](CHANGELOG.md): what has changed.
 
 ## Data and attribution
 

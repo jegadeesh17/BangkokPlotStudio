@@ -194,7 +194,7 @@ Both designs stack 3 m floors (S7) on one plate: the regime's ground step, shrun
 
 | Layer | deck.gl type | Depth settings | Look |
 |---|---|---|---|
-| Zone outline | `PathLayer` | default | thin purple line; legend says "ย.10-7 outline (approximate)" (AC-02) |
+| Zone outline | two `PathLayer`s (halo, then line) | `depthCompare: 'always'` | 3 px line on a 7 px light halo, drawn through buildings, faded once the plot is closed; legend says "Zone ย.10-7 (approx.)" (AC-02) |
 | Setback outline | `PathLayer` on the ground | default | solid orange line |
 | Design floors | `SolidPolygonLayer`, extruded, wireframe, one polygon per floor | default | solid: teal when passing, red when failing; floor lines visible |
 | Envelope blocks | `SolidPolygonLayer`, extruded, wireframe | `depthWriteEnabled: false`, drawn after the designs | light blue, opacity about 0.2, edges visible |
