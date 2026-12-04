@@ -1,7 +1,11 @@
-import { Map as MaplibreMap, NavigationControl } from 'maplibre-gl';
+import { Map as MaplibreMap, NavigationControl, setWorkerUrl } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
+import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import './style.css';
 import { ATTRIBUTION, MAP_SETTINGS } from './config';
+
+// Bundled MapLibre cannot locate its worker by itself, so point it at the worker file Vite emits.
+setWorkerUrl(maplibreWorkerUrl);
 
 // 3D building layer that ships in the OpenFreeMap "liberty" style.
 const BUILDING_LAYER_ID = 'building-3d';
