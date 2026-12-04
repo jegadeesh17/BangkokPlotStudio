@@ -988,6 +988,13 @@ summary:focus-visible {
   }
 }
 
+/* On a narrow screen the legend sits above the map credits box, which initLegend measures, instead of over it. */
+@media (max-width: 30rem) {
+  .legend {
+    bottom: calc(var(--credits-clearance, 0px) + var(--space-2));
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .btn,
   .seg,

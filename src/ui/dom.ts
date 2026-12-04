@@ -14,3 +14,14 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Props = 
   }
   return el;
 }
+
+/** The part of `window.matchMedia` the hint needs, so a test can pass a stand-in. */
+export type MatchMedia = (query: string) => { matches: boolean };
+
+/**
+ * Whether to tell the user that drawing needs a mouse or touch screen. Only a device that reports no pointer at all (any-pointer: none)
+ * cannot draw; a mouse reports a fine pointer and a touch screen a coarse one. Without matchMedia we cannot tell, so the hint stays hidden.
+ */
+export function drawingHintVisible(matchMedia: MatchMedia | undefined): boolean {
+  return typeof matchMedia === 'function' && matchMedia('(any-pointer: none)').matches;
+}

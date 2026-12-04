@@ -9,7 +9,7 @@ import type { AppAction, AppState, Regime } from '../app/store';
 import type { Frame } from '../app/scheduler';
 import { MAX_VERTICES } from '../editor/editor-reducer';
 import type { BuildingType, CheckLine, Design, EvaluateResult, Issue, RuleLine } from '../rules';
-import { h } from './dom';
+import { drawingHintVisible, h } from './dom';
 import type { Child } from './dom';
 import { formatArea, formatLength, formatMetres, formatRequirement, formatThaiArea, formatValue, superscriptUnits } from './format';
 import { stageCaption } from './stepper';
@@ -178,7 +178,7 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
       children.push(
         h('h2', {}, 'Draw your plot'),
         h('p', {}, 'Click the map to place each corner of the plot. Click the first corner again, press Enter or double-click to close it. Escape starts over.'),
-        h('p', { class: 'muted' }, 'Drawing needs a mouse or touch screen.'),
+        drawingHintVisible(typeof window.matchMedia === 'function' ? window.matchMedia.bind(window) : undefined) && h('p', { class: 'muted' }, 'Drawing needs a mouse or touch screen.'),
       );
     } else if (!closed) {
       children.push(

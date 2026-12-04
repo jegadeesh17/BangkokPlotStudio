@@ -615,6 +615,134 @@ async function checkEngineErrorRecovery(browser) {
   await page.context().close();
 }
 
+// Design-colour pixels (teal when a design passes, red when it fails) in a screenshot of `clip`: how many there are, and the first
+// and last rows that hold at least three of them (so a stray anti-aliased pixel does not count). Rows are counted from the clip's top.
+const designPixelRows = async (page, clip) => {
+  const shot = await page.screenshot({ clip });
+  return page.evaluate(async (b64) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${b64}`;
+    await img.decode();
+    const canvas = new OffscreenCanvas(img.width, img.height);
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0);
+    const { data } = ctx.getImageData(0, 0, img.width, img.height);
+    let count = 0;
+    let top = -1;
+    let bottom = -1;
+    let sample = '';
+    for (let y = 0; y < img.height; y++) {
+      let inRow = 0;
+      for (let x = 0; x < img.width; x++) {
+        const i = (y * img.width + x) * 4;
+        const [r, g, b] = [data[i], data[i + 1], data[i + 2]];
+        const teal = r < 70 && g - r > 80 && Math.abs(g - b) < 30;
+        const red = r > 150 && g < 90 && b < 90;
+        if (teal || red) {
+          inRow++;
+          if (!sample) sample = `${x},${y}: ${r} ${g} ${b}`;
+        }
+      }
+      count += inRow;
+      if (inRow >= 3) {
+        if (top < 0) top = y;
+        bottom = y;
+      }
+    }
+    return { count, top, bottom, height: img.height, sample };
+  }, shot.toString('base64'));
+};
+
+const intersects = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
+// AC-89: a plot 120 m by 120 m with a 30 m road gets a Design B tower well over 150 m tall. After the camera frames it, the whole
+// tower is in the map, so no design-coloured pixel touches the top rows of the map and the tower's top row is on screen. Checked
+// on three screen sizes, each in its own page. The legend is hidden while the pixels are read, because its swatches use the design colours.
+async function checkTallTowerFraming(browser) {
+  for (const viewport of [{ width: 1280, height: 800 }, { width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    const label = `${viewport.width} x ${viewport.height}`;
+    const page = await openApp(browser, viewport);
+    await page.evaluate(
+      ({ points }) => {
+        const { dispatch } = window.__plotStudio;
+        for (const point of points) dispatch({ type: 'addVertex', point });
+        dispatch({ type: 'closePlot' });
+        dispatch({ type: 'toggleRoadEdge', index: 0 });
+        dispatch({ type: 'setRoadWidthText', edgeIndex: 0, text: '30' });
+      },
+      { points: metresLngLatRing([[-60, -60], [60, -60], [60, 60], [-60, 60]]) },
+    );
+    await page.waitForSelector('.design', { state: 'attached', timeout: 10_000 });
+    const towerHeight = await eventually(
+      () => page.evaluate(() => {
+        const dt = [...document.querySelectorAll('#design-panel-B .facts dt')].find((el) => el.textContent.trim() === 'Height');
+        return Number((dt?.nextElementSibling?.textContent ?? '').replace(/[^0-9.]/g, ''));
+      }),
+      (m) => m >= 150,
+    );
+    check(towerHeight >= 150, `Design B on a 120 m by 120 m plot is ${towerHeight} m tall, a tower of at least 150 m at ${label} (AC-89)`);
+    await page.click('[data-action="show-B"]');
+    await page.waitForFunction(() => document.querySelector('#design-panel-B')?.hidden === false, null, { timeout: 5_000 });
+    await cameraSettled(page);
+    await settle(page);
+    await page.evaluate(() => {
+      document.querySelector('.legend').style.visibility = 'hidden';
+    });
+    const mapBox = await page.locator('#map').boundingBox();
+    // Read again until the camera has stopped and the tower is drawn, so a read taken mid-ease is not the one that is judged.
+    const read = async () => ({
+      moving: await page.evaluate(() => window.__plotStudio.map.isMoving()),
+      ...(await designPixelRows(page, mapBox)),
+    });
+    // The map keeps at least 5% of its height clear above the tower's top.
+    const clearRows = Math.round(mapBox.height * 0.05);
+    const seen = await eventually(read, (r) => !r.moving && r.count > 500 && r.top >= clearRows, 15_000);
+    check(seen.count > 500, `the tower is drawn in the map at ${label} (${seen.count} design-colour pixels) (AC-89)`);
+    check(seen.top >= clearRows, `no design-colour pixels in the top ${clearRows} rows (5% of the map) of the map at ${label}; the tower's top is at row ${seen.top} of ${seen.height} (first design-colour pixel ${seen.sample}) (AC-89)`);
+    check(seen.bottom >= 0 && seen.bottom < seen.height - 1, `the base of the design is above the bottom edge of the map at ${label} (row ${seen.bottom} of ${seen.height}) (AC-89)`);
+    await page.evaluate(() => {
+      document.querySelector('.legend').style.visibility = '';
+    });
+    const file = join(SHOT_DIR, `plot-studio-tower-${viewport.width}x${viewport.height}.png`);
+    await page.screenshot({ path: file });
+    console.log(`screenshot: ${file}`);
+    await page.context().close();
+  }
+}
+
+// AC-90: at 360 x 640 and 390 x 844 the legend never overlaps the map credits box: closed, open, and with the credits opened too.
+async function checkLegendClearOfCredits(browser) {
+  for (const viewport of [{ width: 360, height: 640 }, { width: 390, height: 844 }]) {
+    const label = `${viewport.width} x ${viewport.height}`;
+    const page = await openApp(browser, viewport);
+    await page.waitForSelector('.map-status.loading', { state: 'hidden', timeout: 30_000 });
+    const boxes = async () => ({ legend: await page.locator('.legend').boundingBox(), credits: await page.locator('.maplibregl-ctrl-attrib').boundingBox() });
+    const apart = (b) => b.legend !== null && b.credits !== null && b.legend.width > 0 && b.credits.width > 0 && !intersects(b.legend, b.credits);
+    const closed = await eventually(boxes, apart);
+    check(apart(closed), `the closed legend does not overlap the map credits at ${label} (AC-90)`);
+
+    const toggle = page.locator('.legend-toggle');
+    await toggle.click();
+    await page.waitForFunction(() => document.querySelector('.legend-toggle')?.getAttribute('aria-expanded') === 'true' && document.querySelector('.legend ul')?.checkVisibility(), null, { timeout: 5_000 });
+    const open = await eventually(boxes, apart);
+    check(apart(open), `the open legend does not overlap the map credits at ${label} (AC-90)`);
+    const openFile = join(SHOT_DIR, `plot-studio-legend-open-${viewport.width}x${viewport.height}.png`);
+    await page.screenshot({ path: openFile });
+    console.log(`screenshot: ${openFile}`);
+
+    // The credits start open and fold away once the map is used, so put them in each state in turn.
+    const creditsShown = () => page.evaluate(() => document.querySelector('.maplibregl-ctrl-attrib')?.classList.contains('maplibregl-compact-show') === true);
+    for (const show of [true, false]) {
+      if ((await creditsShown()) !== show) await page.locator('.maplibregl-ctrl-attrib-button').click();
+      const shown = await eventually(creditsShown, (v) => v === show, 5_000);
+      check(shown === show, `the map credits are ${show ? 'open' : 'folded'} at ${label} (AC-90)`);
+      const withCredits = await eventually(boxes, apart);
+      check(apart(withCredits), `the open legend does not overlap the ${show ? 'open' : 'folded'} map credits at ${label} (AC-90)`);
+    }
+    await page.context().close();
+  }
+}
+
 // Metres from the map centre to longitude and latitude, for plots drawn through the test hook.
 const metresLngLatRing = (points) => points.map(metresToLngLat);
 
@@ -628,6 +756,10 @@ async function main() {
     await page.waitForSelector('.map-status.loading', { state: 'hidden', timeout: 30_000 });
     check((await page.locator('.map-status.failed').isVisible()) === false, 'no map failure notice once the map has loaded');
     check((await panelText(page)).includes('Draw your plot'), 'panel prompts to draw a plot before anything is drawn');
+    // AC-91: Chrome reports a mouse, so the "needs a mouse or touch screen" hint is not shown. The pointer query is read too, so this cannot pass on a browser that reports no pointer.
+    const anyPointer = await page.evaluate(() => ({ fine: matchMedia('(any-pointer: fine)').matches, none: matchMedia('(any-pointer: none)').matches }));
+    check(anyPointer.fine && !anyPointer.none, 'the browser reports a fine pointer and not "no pointer" (AC-91)');
+    check(!(await panelText(page)).includes('Drawing needs a mouse or touch screen.'), 'the drawing hint is hidden when a mouse is present (AC-91)');
     check((await page.locator('.legend').innerText()).includes('Zone ย.10-7 (approx.)'), 'legend labels the zone outline as approximate');
     check(/Condominium/.test(await panelText(page)), 'building type reads Condominium');
 
@@ -906,6 +1038,8 @@ async function main() {
     await checkMapFailure(browser);
     await checkTileFailureAfterLoad(browser);
     await checkEngineErrorRecovery(browser);
+    await checkTallTowerFraming(browser);
+    await checkLegendClearOfCredits(browser);
 
     // Layout at phone width: no horizontal scroll.
     const phone = await openApp(browser, { width: 390, height: 844 });
