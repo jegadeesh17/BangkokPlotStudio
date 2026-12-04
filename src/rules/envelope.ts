@@ -74,6 +74,15 @@ export function insetFor(ctx: PlanContext, setbackM: number): Shape {
   return shape;
 }
 
+/** The plot less the building-line band of every road, with no regime setback: ground shared by both regimes. */
+export function buildingLineGround(ctx: PlanContext): Shape {
+  let shape = ctx.plot;
+  for (const road of ctx.roads) {
+    if (shape.length > 0) shape = ctx.ops.difference(shape, ctx.ops.band(road.a, road.b, road.buildingLineM));
+  }
+  return shape;
+}
+
 export function computeEnvelope(ctx: PlanContext, spec: RegimeSpec): EnvelopeGeometry {
   const inset = insetFor(ctx, spec.setbackM);
   const w = ctx.governing.widthM;

@@ -4,13 +4,15 @@ import { shapeToMultiPolygon } from './geo/polygon-ops';
 import type { LocalPlane } from './geo/local-plane';
 import { buildDesign } from './checklist';
 import { generateDesignA, generateDesignB } from './designs';
-import { REGIME_A, REGIME_B, computeEnvelope, governingRoad, mergeSteps } from './envelope';
+import { REGIME_A, REGIME_B, buildingLineGround, computeEnvelope, governingRoad, mergeSteps } from './envelope';
 import type { EnvelopeGeometry, PlanContext, RegimeSpec } from './envelope';
+import { buildStages } from './stages';
+import type { BuildingLineGround } from './stages';
 import { buildRuleLines } from './regulations';
 import { preparePlot, prepareRoads } from './validate';
 import type { PreparedPlot } from './validate';
 import { ZONE_OUTLINE } from './zone';
-import type { BuildingType, Envelope, EvaluateInput, EvaluateResult, Issue, PlotFacts, RegimeResult } from './types';
+import type { BuildingType, Envelope, EvaluateInput, EvaluateResult, Issue, MultiPolygon, PlotFacts, RegimeResult } from './types';
 
 const OUTSIDE_ZONE_TOLERANCE_M2 = 0.01;
 
@@ -54,30 +56,44 @@ export function evaluate(input: EvaluateInput): EvaluateResult {
   };
   const envA = computeEnvelope(ctx, REGIME_A);
   const envB = computeEnvelope(ctx, REGIME_B);
+  const lineGround = buildingLineGround(ctx);
+  const shared: SharedStageGeometry = {
+    plotOutline: shapeToMultiPolygon(plotShape, plot.plane),
+    buildingLine: { areaM2: ops.area(lineGround), outline: shapeToMultiPolygon(lineGround, plot.plane) },
+  };
   return {
     status: 'ok',
     plot: facts,
     rules,
     warnings,
     regimes: {
-      A: regimeResult(plot.plane, envA, buildDesign(ctx, envA, generateDesignA(ctx, envA), plot.plane)),
-      B: regimeResult(plot.plane, envB, buildDesign(ctx, envB, generateDesignB(ctx, envB), plot.plane)),
+      A: regimeResult(ctx, shared, plot.plane, envA, buildDesign(ctx, envA, generateDesignA(ctx, envA), plot.plane)),
+      B: regimeResult(ctx, shared, plot.plane, envB, buildDesign(ctx, envB, generateDesignB(ctx, envB), plot.plane)),
     },
   };
 }
 
-function regimeResult(plane: LocalPlane, env: EnvelopeGeometry, design: RegimeResult['design']): RegimeResult {
+interface SharedStageGeometry {
+  plotOutline: MultiPolygon;
+  buildingLine: BuildingLineGround;
+}
+
+function regimeResult(
+  ctx: PlanContext,
+  shared: SharedStageGeometry,
+  plane: LocalPlane,
+  env: EnvelopeGeometry,
+  design: RegimeResult['design'],
+): RegimeResult {
   const spec: RegimeSpec = env.spec;
-  const envelope: Envelope = {
-    regime: spec.id,
-    buildable: env.buildable,
-    setbackOutline: shapeToMultiPolygon(env.inset, plane),
-    blocks: mergeSteps(env.steps).map((b) => ({
-      baseM: b.baseM,
-      topM: b.topM,
-      footprint: shapeToMultiPolygon(b.footprint, plane),
-    })),
-  };
+  const setbackOutline = shapeToMultiPolygon(env.inset, plane);
+  const blocks = mergeSteps(env.steps).map((b) => ({
+    baseM: b.baseM,
+    topM: b.topM,
+    footprint: shapeToMultiPolygon(b.footprint, plane),
+  }));
+  const stages = buildStages({ ctx, env, setbackOutline, blocks, ...shared });
+  const envelope: Envelope = { regime: spec.id, buildable: env.buildable, setbackOutline, blocks, stages };
   return { envelope, design };
 }
 

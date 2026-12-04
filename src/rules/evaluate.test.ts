@@ -75,6 +75,26 @@ describe('evaluate on plot P1 (40 m x 50 m, 40 m side on a 12 m road)', () => {
   });
 });
 
+describe('envelope stages in the result (AC-51 to AC-55)', () => {
+  it('an ok result always carries the five stages for both regimes, for both building types, buildable or not', () => {
+    const plots = [rectangle(40, 50), rectangle(5, 400), rectangle(14, 150)];
+    for (const plot of plots) {
+      for (const type of ['condominium', 'office'] as BuildingType[]) {
+        const result = expectOk(run(plot, [{ edgeIndex: 0, widthM: 12 }], type));
+        for (const id of ['A', 'B'] as const) {
+          const stages = result.regimes[id].envelope.stages;
+          expect(stages?.map((s) => s.id)).toEqual(['plot', 'building-line', 'setbacks', 'height-plane', 'far-cap']);
+          expect(stages?.[4]?.blocks).toEqual(result.regimes[id].envelope.blocks);
+        }
+      }
+    }
+  });
+
+  it('a result that is not ok has no envelope and so no stages', () => {
+    expect(JSON.stringify(run(rectangle(40, 50), []))).not.toContain('stages');
+  });
+});
+
 describe('index exports', () => {
   it('exposes evaluate and parseRoadWidth', () => {
     expect(typeof evaluate).toBe('function');

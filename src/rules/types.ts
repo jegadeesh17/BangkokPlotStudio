@@ -81,12 +81,40 @@ export interface Envelope {
   buildable: boolean;
   setbackOutline: MultiPolygon;
   blocks: EnvelopeBlock[];
+  /** When present, the five stages in order; the last stage's blocks equal `blocks`. */
+  stages?: EnvelopeStage[];
 }
 export interface EnvelopeBlock {
   baseM: number;
   topM: number;
   footprint: MultiPolygon;
 } // equal steps merged
+
+export type EnvelopeStageId = 'plot' | 'building-line' | 'setbacks' | 'height-plane' | 'far-cap';
+export interface EnvelopeStage {
+  id: EnvelopeStageId;
+  /** "Plot" | "Road building line" | "Setbacks" | "Height plane" | "Floor-area cap". */
+  label: string;
+  /** Buildable ground after the rules so far; the plot itself at 'plot'; empty when none is left. */
+  outline: MultiPolygon;
+  /** Area of `outline`, in m2. */
+  groundAreaM2: number;
+  /** The 3D volume after the rules so far; empty at 'plot'. */
+  blocks: EnvelopeBlock[];
+  /**
+   * 'building-line' and 'setbacks': ground removed, in m2. 'far-cap': floor area removed, in m2, absent when the cap
+   * does not bind. Absent on 'plot' and 'height-plane'.
+   */
+  removed?: { value: number; unit: Unit };
+  /** 'height-plane' only: the envelope's volume in m3. */
+  volumeM3?: number;
+  /** 'height-plane' only: the height-plane limit at the envelope face nearest the governing road, in metres. */
+  frontHeightM?: number;
+  /** 'far-cap' only: the floor area the envelope holds in 3.0 m floors, in m2. */
+  capacityM2?: number;
+  /** 'far-cap' only: the design's maximum allowed floor area, in m2. */
+  limitM2?: number;
+}
 export interface Floor {
   level: number;
   baseM: number;

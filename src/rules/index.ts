@@ -21,6 +21,8 @@ export type {
   RegimeResult,
   Envelope,
   EnvelopeBlock,
+  EnvelopeStage,
+  EnvelopeStageId,
   Floor,
   Design,
   CheckLine,
