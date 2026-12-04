@@ -53,6 +53,8 @@ interface RoadRow {
 export function createPanel(root: HTMLElement, dispatch: Dispatch, options: PanelOptions): Panel {
   root.replaceChildren();
   const stepEl = h('section', { class: 'block step', 'aria-live': 'polite' });
+  // Notices (a damaged link, a plot that cannot close yet) sit above the step so they are seen first; warnings about the plot follow it.
+  const noticeEl = h('div', { class: 'messages', role: 'status' });
   const messagesEl = h('div', { class: 'messages', role: 'status' });
   const roadsEl = h('section', { class: 'block roads', hidden: true, 'aria-labelledby': 'roads-heading' });
   const roadList = h('div', { class: 'road-list' });
@@ -95,6 +97,7 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
     ),
     buildingTypeEl,
     examplesEl,
+    noticeEl,
     stepEl,
     messagesEl,
     roadsEl,
@@ -152,6 +155,7 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
 
   const rows = new Map<number, RoadRow>();
   let lastStep = '';
+  let lastNotice: string | null | undefined;
   let lastMessages = '';
   let lastResult: EvaluateResult | null | undefined;
   let lastShown: Regime | undefined;
@@ -225,13 +229,14 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
 
   function renderMessages(state: AppState, result: EvaluateResult | null, error: string | null): void {
     const warnings = error === null && result && result.status !== 'invalid' ? result.warnings : [];
-    const key = JSON.stringify([state.editor.notice, warnings.map((w) => w.message)]);
+    if (state.editor.notice !== lastNotice) {
+      lastNotice = state.editor.notice;
+      noticeEl.replaceChildren(...(state.editor.notice ? [h('p', { class: 'callout notice' }, state.editor.notice)] : []));
+    }
+    const key = JSON.stringify(warnings.map((w) => w.message));
     if (key === lastMessages) return;
     lastMessages = key;
-    const children: Node[] = [];
-    if (state.editor.notice) children.push(h('p', { class: 'callout notice' }, state.editor.notice));
-    for (const warning of warnings) children.push(h('p', { class: 'callout warning' }, warning.message));
-    messagesEl.replaceChildren(...children);
+    messagesEl.replaceChildren(...warnings.map((warning) => h('p', { class: 'callout warning' }, warning.message)));
   }
 
   // The rows stay while the engine reports an error, so a road width that triggered it can be corrected (AC-88).

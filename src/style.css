@@ -11,7 +11,8 @@
   --surface: #ffffff;
   --surface-sunk: #f2efe9;
   --line: #ddd8cf;
-  --line-strong: #bdb6aa;
+  /* Borders of controls and the panel edge: 3.5:1 or better against paper and white, as non-text contrast needs 3:1 */
+  --line-strong: #8a8377;
   --ink: #23262a;
   --ink-soft: #54595f;
 
@@ -97,6 +98,7 @@ body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) var(--panel-width);
   height: 100dvh;
+  overflow: hidden;
 }
 
 .map-area {
@@ -112,6 +114,8 @@ body {
 }
 
 .panel {
+  /* Positioned so visually hidden text inside it (.sr-only) is placed and clipped by the panel, not the page */
+  position: relative;
   min-height: 0;
   overflow-y: auto;
   padding: var(--space-4) var(--space-4) var(--space-6);
@@ -387,6 +391,11 @@ p {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1) var(--space-2);
+}
+
+/* Wide enough for "Link copied", so the label change does not move the buttons beside it */
+.copy-link {
+  min-width: 8.5rem;
 }
 
 .copy-link.is-failed {

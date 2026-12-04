@@ -1154,6 +1154,9 @@ async function checkShareLink(browser) {
   await fresh.waitForSelector('.design', { state: 'attached', timeout: 15_000 });
   check(JSON.stringify(await results(fresh)) === JSON.stringify(original), 'a link pasted into an open tab loads the plot the same way (AC-77)');
   // AC-80: a damaged link pasted into a tab that already shows a plot keeps the plot, and the message leaves out "Draw a plot to start."
+  // The page writes the loaded plot's link back to the address after a short delay (300 ms); let that happen first, or it can land
+  // between the paste and the page reading it and hide the paste.
+  await fresh.waitForTimeout(600);
   const errorsBeforePaste = consoleErrors.length;
   await fresh.evaluate(() => {
     window.location.hash = '#v=1&t=office&p=AAAA&r=0:12';
@@ -1179,6 +1182,115 @@ async function checkShareLink(browser) {
     check(left === '', `${name}: the damaged fragment is removed from the address (AC-80)`);
     check(consoleErrors.length === errorsBefore, `${name}: no console or page error (AC-80)`);
     await bad.screenshot({ path: join(SHOT_DIR, 'plot-studio-link-failed.png') });
+    await bad.context().close();
+  }
+}
+
+// The page never scrolls: only the panel does. Visually hidden text (the floor table caption, the link announcer) used to sit
+// outside the panel's clip and stretch the document into a blank page below it. Also checks that the label change on "Copy link"
+// moves nothing, that a damaged link's notice is above the start prompt, and that control borders reach 3:1 contrast.
+async function checkPageContainedAndPanelLayout(browser) {
+  const pageExtent = (page) => page.evaluate(() => ({ scrollHeight: document.documentElement.scrollHeight, innerHeight: window.innerHeight, scrollY: window.scrollY }));
+  const contained = (e) => e.scrollHeight <= e.innerHeight + 1 && e.scrollY === 0;
+  const show = (e) => `scrollHeight ${e.scrollHeight}, innerHeight ${e.innerHeight}, scrollY ${e.scrollY}`;
+  const box = (page, selector) => page.locator(selector).boundingBox();
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    const label = `${viewport.width} x ${viewport.height}`;
+    const tag = `${viewport.width}x${viewport.height}`;
+    const page = await openApp(browser, viewport);
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(BASE).origin });
+    await page.evaluate(
+      ({ ring }) => {
+        const { dispatch } = window.__plotStudio;
+        ring.forEach((point) => dispatch({ type: 'addVertex', point }));
+        dispatch({ type: 'closePlot' });
+        dispatch({ type: 'toggleRoadEdge', index: 0 });
+        dispatch({ type: 'setRoadWidthText', edgeIndex: 0, text: '12' });
+      },
+      { ring: P1 },
+    );
+    await page.waitForSelector('.design', { state: 'attached', timeout: 10_000 });
+    const shown = await eventually(() => pageExtent(page), contained, 5_000);
+    check(contained(shown), `${label}: with results shown the page is no taller than the window (${show(shown)})`);
+
+    // Open the floor table (its caption is visually hidden text) and scroll the panel to its end; the page must not follow.
+    await page.evaluate(() => document.querySelectorAll('.floors').forEach((d) => (d.open = true)));
+    await page.evaluate(() => {
+      const panel = document.getElementById('panel');
+      panel.scrollTop = panel.scrollHeight;
+    });
+    const panelScrolled = await page.evaluate(() => {
+      const panel = document.getElementById('panel');
+      return { top: panel.scrollTop, room: panel.scrollHeight - panel.clientHeight };
+    });
+    check(panelScrolled.room > 0 && panelScrolled.top > 0, `${label}: the panel scrolls on its own (${panelScrolled.top} of ${panelScrolled.room} px)`);
+    await page.mouse.wheel(0, 5000);
+    const atEnd = await eventually(() => pageExtent(page), contained, 5_000);
+    check(contained(atEnd), `${label}: with the panel scrolled to its end the page is still no taller than the window and has not scrolled (${show(atEnd)})`);
+    await page.screenshot({ path: join(SHOT_DIR, `plot-studio-panel-end-${tag}.png`) });
+
+    // Pressing "Copy link" changes its label; the buttons beside it stay where they are. The announcer must still be in the
+    // accessibility tree and say what happened.
+    await page.evaluate(() => {
+      document.getElementById('panel').scrollTop = 0;
+    });
+    const before = { clear: await box(page, '[data-action="clear"]'), copy: await box(page, '[data-action="copy-link"]') };
+    await page.click('[data-action="copy-link"]');
+    const announced = await eventually(() => page.locator('#panel p[role="status"]:not(:empty)').allInnerTexts(), (t) => t.includes('Link copied'), 3_000);
+    const after = { clear: await box(page, '[data-action="clear"]'), copy: await box(page, '[data-action="copy-link"]') };
+    check(announced.includes('Link copied'), `${label}: the link announcer says "Link copied" (${JSON.stringify(announced)})`);
+    check(
+      before.clear.x === after.clear.x && before.clear.y === after.clear.y && before.copy.width === after.copy.width,
+      `${label}: "Link copied" does not move the Clear plot button or resize Copy link (Clear plot x ${before.clear.x} to ${after.clear.x}, Copy link width ${before.copy.width} to ${after.copy.width})`,
+    );
+    await page.screenshot({ path: join(SHOT_DIR, `plot-studio-copy-link-${tag}.png`) });
+
+    // Border contrast of the controls (WCAG 1.4.11): the road width box on white, a choice button and a stepper step on paper.
+    if (viewport.width === 1440) {
+      // Stepping back to the first step leaves the later ones in their plain, not yet applied look.
+      await page.locator('.step-choice').first().click();
+      await eventually(() => page.locator('.step-choice:not(.is-applied)').count(), (n) => n > 0, 5_000);
+      // The border colour eases over a moment when a step stops being applied; read it once it has settled.
+      const stepBorder = () => page.evaluate(() => getComputedStyle(document.querySelector('.step-choice:not(.is-applied) .choice-face')).borderTopColor);
+      const inputBorder = () => page.evaluate(() => getComputedStyle(document.querySelector('.road-row input')).borderTopColor);
+      const plain = await inputBorder();
+      await eventually(stepBorder, (colour) => colour === plain, 3_000);
+      const ratios = await page.evaluate(() => {
+        const parse = (c) => c.match(/[\d.]+/g).slice(0, 3).map(Number);
+        const lum = (rgb) => {
+          const [r, g, b] = rgb.map((v) => v / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const ratio = (a, b) => {
+          const [hi, lo] = [lum(parse(a)), lum(parse(b))].sort((x, y) => y - x);
+          return (hi + 0.05) / (lo + 0.05);
+        };
+        const read = (selector, against) => {
+          const el = document.querySelector(selector);
+          const border = getComputedStyle(el).borderTopColor;
+          const behind = against === 'page' ? getComputedStyle(document.body).backgroundColor : getComputedStyle(el).backgroundColor;
+          return { selector, border, ratio: ratio(border, behind) };
+        };
+        return [
+          read('.road-row input', 'self'),
+          read('.road-row input', 'page'),
+          read('.building-type .choice-input:not(:checked) + .choice-face', 'page'),
+          read('.step-choice:not(.is-applied) .choice-face', 'page'),
+        ];
+      });
+      for (const r of ratios) check(r.ratio >= 3, `control border ${r.selector} ${r.border} has ${r.ratio.toFixed(2)}:1 contrast against its background (3:1 needed)`);
+    }
+    await page.context().close();
+
+    // A damaged link on a fresh page: the notice is above "Draw your plot", inside the visible part of the panel.
+    const bad = await openApp(browser, viewport, '#v=1&t=office&p=AAAA&r=0:12');
+    await eventually(() => bad.locator('#panel .callout.notice').count(), (n) => n > 0, 5_000);
+    const notice = await box(bad, '#panel .callout.notice');
+    const heading = await box(bad, '#panel .step h2');
+    const panelBox = await box(bad, '#panel');
+    check(notice !== null && heading !== null && notice.y + notice.height <= heading.y, `${label}: the damaged-link notice sits above the "Draw your plot" heading (notice bottom ${notice && notice.y + notice.height}, heading top ${heading && heading.y})`);
+    check(notice !== null && notice.y + notice.height <= panelBox.y + panelBox.height, `${label}: the damaged-link notice is inside the visible part of the panel`);
+    await bad.screenshot({ path: join(SHOT_DIR, `plot-studio-damaged-link-${tag}.png`) });
     await bad.context().close();
   }
 }
@@ -1493,6 +1605,7 @@ async function main() {
     await checkEngineErrorRecovery(browser);
     await checkTallTowerFraming(browser);
     await checkLegendClearOfCredits(browser);
+    await checkPageContainedAndPanelLayout(browser);
 
     // Layout at phone width: no horizontal scroll.
     const phone = await openApp(browser, { width: 390, height: 844 });
