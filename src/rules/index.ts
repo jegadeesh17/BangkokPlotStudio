@@ -7,6 +7,7 @@ export type {
   Ring,
   Polygon,
   MultiPolygon,
+  BuildingType,
   RoadInput,
   EvaluateInput,
   EvaluateResult,

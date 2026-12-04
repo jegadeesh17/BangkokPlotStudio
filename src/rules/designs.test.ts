@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { MIN_FLOOR_PLATE_M2 } from './designs';
+import { clipper2Ops } from './geo/clipper2-ops';
+import { MIN_FLOOR_PLATE_M2, designABaselineTotalM2, generateDesignA, largestAllowedFootprintM2 } from './designs';
+import { REGIME_A, computeEnvelope, governingRoad } from './envelope';
+import type { PlanContext } from './envelope';
 import { areaOfM2, boundsM, expectOk, plotFromMetres, rectangle, run, TEST_ORIGIN } from './test-helpers';
-import type { CheckLine, Design, EvaluateResult, RoadInput } from './types';
+import { preparePlot, prepareRoads } from './validate';
+import type { BuildingType, CheckLine, Design, EvaluateResult, Ring, RoadInput } from './types';
 
 const south = (widthM: number): RoadInput[] => [{ edgeIndex: 0, widthM }];
 
@@ -462,5 +466,216 @@ describe('notes and flags', () => {
         expect(l.pass).toBe(true);
       }
     }
+  });
+});
+
+const OFFICE_CAP_NOTE = 'Road width capped floor area at 5,000 m².';
+
+describe('office: open space and the Design A footprint (AC-42, AC-44)', () => {
+  const p1Result = (type: BuildingType) => expectOk(run(rectangle(40, 50), south(12), type));
+
+  it('AC-44: the largest allowed footprint rises from 1,400 to 1,496 m2 on P1 (12 m road)', () => {
+    const ground = areaOfM2(p1Result('office').regimes.A.envelope.setbackOutline);
+    expect(ground).toBeCloseTo(1496, 3);
+    expect(largestAllowedFootprintM2(2000, 9999, 'condominium', ground)).toBeCloseTo(1400, 3);
+    expect(largestAllowedFootprintM2(2000, 9999, 'office', ground)).toBeCloseTo(1496, 3);
+  });
+
+  it('AC-44: office Design A stays under 10,000 m2 and Design B is still 16,000 m2', () => {
+    const { A, B } = designs(run(rectangle(40, 50), south(12), 'office'));
+    expect(A.totalFloorAreaM2).toBeLessThan(10000);
+    expect(B.totalFloorAreaM2).toBeGreaterThanOrEqual(16000 - B.floors.length);
+    expect(B.totalFloorAreaM2).toBeLessThanOrEqual(16000);
+  });
+
+  it('AC-42: the office open-space line needs max(10% of the plot, 4% of the floor area) and uses the measured totals', () => {
+    for (const d of Object.values(designs(run(rectangle(40, 50), south(12), 'office')))) {
+      const open = line(d, 'open-space');
+      expect(open.label).toContain('10% of the plot');
+      expect(open.required.value).toBeCloseTo(Math.max(200, 0.04 * d.totalFloorAreaM2), 6);
+      expect(open.pass).toBe(true);
+    }
+  });
+
+  it('AC-47: the condominium open-space line still reads 30% of the plot', () => {
+    expect(line(designs(run(rectangle(40, 50), south(12), 'condominium')).A, 'open-space').label).toContain('30% of the plot');
+  });
+});
+
+describe('Design A fills its floor-area limit with the widest plate that reaches it (ADR-0026)', () => {
+  it('office P1 on a 12 m road: 7 floors of about 1,428 m2, at least 99% of 9,999 and under 10,000', () => {
+    const { A } = designs(run(rectangle(40, 50), south(12), 'office'));
+    expect(A.floors).toHaveLength(7);
+    for (const f of A.floors) {
+      expect(f.areaM2).toBeGreaterThanOrEqual(1420);
+      expect(f.areaM2).toBeLessThanOrEqual(1429);
+    }
+    expect(A.totalFloorAreaM2).toBeGreaterThanOrEqual(0.99 * 9999);
+    expect(A.totalFloorAreaM2).toBeLessThan(10000);
+    expect(A.notes).toEqual([]);
+    expect(A.pass).toBe(true);
+  });
+
+  it('office P1 on a 12 m road: the drawn plate is below the largest allowed footprint (1,496 m2)', () => {
+    const { A } = designs(run(rectangle(40, 50), south(12), 'office'));
+    expect(A.footprintAreaM2).toBeLessThan(1496);
+  });
+
+  it('condominium 100 m x 100 m: 2 floors of about 5,000 m2 instead of one storey', () => {
+    const { A } = designs(run(rectangle(100, 100), south(12), 'condominium'));
+    expect(A.floors).toHaveLength(2);
+    for (const f of A.floors) {
+      expect(f.areaM2).toBeGreaterThanOrEqual(4900);
+      expect(f.areaM2).toBeLessThanOrEqual(5000);
+    }
+    expect(A.totalFloorAreaM2).toBeGreaterThanOrEqual(0.99 * 9999);
+    expect(A.totalFloorAreaM2).toBeLessThan(10000);
+    expect(A.pass).toBe(true);
+  });
+
+  it('AC-47: condominium P1 is unchanged: 7 floors of about 1,400 m2, about 9,800 m2', () => {
+    const { A } = designs(run(rectangle(40, 50), south(12), 'condominium'));
+    expect(A.floors).toHaveLength(7);
+    expect(A.totalFloorAreaM2).toBeGreaterThanOrEqual(9793);
+    expect(A.totalFloorAreaM2).toBeLessThanOrEqual(9800);
+  });
+
+  it('office P1 on an 8 m road: 4 floors of about 1,250 m2, up from 3 floors (4,488 m2)', () => {
+    const { A } = designs(run(rectangle(40, 50), south(8), 'office'));
+    expect(A.floors).toHaveLength(4);
+    for (const f of A.floors) {
+      expect(f.areaM2).toBeGreaterThanOrEqual(1240);
+      expect(f.areaM2).toBeLessThanOrEqual(1250);
+    }
+    expect(A.totalFloorAreaM2).toBeGreaterThanOrEqual(0.99 * 5000);
+    expect(A.totalFloorAreaM2).toBeLessThanOrEqual(5000);
+  });
+
+  function contextFor(plot: Ring, roads: RoadInput[], buildingType: BuildingType): PlanContext | null {
+    const checked = preparePlot({ plot });
+    if (!checked.ok) return null;
+    const prepared = prepareRoads(roads, checked.plot);
+    if (prepared.roads.length === 0) return null;
+    return {
+      ops: clipper2Ops,
+      ring: checked.plot.ring,
+      plot: clipper2Ops.fromRing(checked.plot.ring),
+      plotAreaM2: checked.plot.areaM2,
+      buildingType,
+      roads: prepared.roads,
+      governing: governingRoad(prepared.roads),
+    };
+  }
+
+  const plots: [string, Ring, RoadInput[]][] = [
+    ['P1', rectangle(40, 50), south(12)],
+    ['P1 on 8 m', rectangle(40, 50), south(8)],
+    ['P1 on 24 m', rectangle(40, 50), south(24)],
+    ['100 x 100', rectangle(100, 100), south(12)],
+    ['100 x 100 on 6 m', rectangle(100, 100), south(6)],
+    ['60 x 80 on 15 m', rectangle(60, 80), south(15)],
+    ['30 x 30', rectangle(30, 30), south(12)],
+    ['25 x 140', rectangle(25, 140), south(10)],
+    ['L-shape', plotFromMetres(TEST_ORIGIN, [[0, 0], [90, 0], [90, 40], [40, 40], [40, 90], [0, 90]]), south(12)],
+    ['corner, two roads', rectangle(70, 60), [{ edgeIndex: 0, widthM: 8 }, { edgeIndex: 1, widthM: 14 }]],
+  ];
+  for (const type of ['condominium', 'office'] as const) {
+    for (const [name, plot, roads] of plots) {
+      it(`property: ${type} ${name}: Design A's total is never below the baseline rule's, and under its limits`, () => {
+        const ctx = contextFor(plot, roads, type);
+        expect(ctx).not.toBeNull();
+        const env = computeEnvelope(ctx!, REGIME_A);
+        const draft = generateDesignA(ctx!, env);
+        const total = draft.floors.reduce((s, f) => s + f.areaM2, 0);
+        expect(total).toBeGreaterThanOrEqual(designABaselineTotalM2(ctx!, env));
+        expect(total).toBeLessThan(10000);
+        expect(draft.floors.length).toBeLessThanOrEqual(7);
+        for (const f of draft.floors) expect(f.areaM2).toBeGreaterThanOrEqual(MIN_FLOOR_PLATE_M2);
+      });
+    }
+  }
+});
+
+describe('office floor area on a road under 12 m (AC-45, AC-46, AC-47)', () => {
+  it('AC-45: P1 on an 8 m road caps both designs at 5,000 m2 and each says why', () => {
+    const { A, B } = designs(run(rectangle(40, 50), south(8), 'office'));
+    expect(A.totalFloorAreaM2).toBeLessThanOrEqual(5000);
+    expect(B.totalFloorAreaM2).toBeLessThanOrEqual(5000);
+    expect(A.notes).toContain(OFFICE_CAP_NOTE);
+    expect(B.notes).toContain(OFFICE_CAP_NOTE);
+  });
+
+  it('AC-45: the capped checklist line is <= 5,000 m2 against the achieved floor area, and the cap never fails a design', () => {
+    const { A, B } = designs(run(rectangle(40, 50), south(8), 'office'));
+    for (const d of [A, B]) {
+      const l = line(d, 'office-floor-area');
+      expect(l.required).toEqual({ comparator: '<=', value: 5000, unit: 'm2' });
+      expect(l.achieved).toEqual({ value: d.totalFloorAreaM2, unit: 'm2' });
+      expect(l.pass).toBe(true);
+    }
+    expect(A.pass).toBe(true);
+  });
+
+  it('AC-45: B on the 8 m road still fails only for tower access (road under 10 m), not for the cap', () => {
+    const { B } = designs(run(rectangle(40, 50), south(8), 'office'));
+    expect(B.checklist.filter((c) => !c.pass).map((c) => c.ruleId)).toEqual(['tower-access']);
+  });
+
+  it('AC-45: the wider road of a corner plot decides: 8 m and 14 m is not capped, 8 m and 11 m is', () => {
+    const corner = (second: number) => designs(run(rectangle(70, 60), [{ edgeIndex: 0, widthM: 8 }, { edgeIndex: 1, widthM: second }], 'office'));
+    expect(corner(14).A.notes).toEqual([]);
+    expect(corner(14).B.notes).not.toContain(OFFICE_CAP_NOTE);
+    expect(corner(11).A.notes).toContain(OFFICE_CAP_NOTE);
+    expect(corner(11).B.notes).toContain(OFFICE_CAP_NOTE);
+  });
+
+  it('AC-45: a plot whose uncapped target is already under 5,000 m2 gets no cap note', () => {
+    const { A, B } = designs(run(rectangle(20, 25), south(8), 'office'));
+    expect(A.totalFloorAreaM2).toBeLessThan(5000);
+    expect(A.notes).toEqual([]);
+    expect(B.notes.some((n) => n.includes('capped'))).toBe(false);
+  });
+
+  it('AC-45: the office cap replaces the 30,000 m2 note when both would apply (road 11 m, 8A over 30,000 m2)', () => {
+    const { B } = designs(run(rectangle(80, 100), south(11), 'office'));
+    expect(B.totalFloorAreaM2).toBeLessThanOrEqual(5000);
+    expect(B.notes).toContain(OFFICE_CAP_NOTE);
+    expect(B.notes.some((n) => n.includes('30,000'))).toBe(false);
+  });
+
+  it('AC-45: a large plot on a narrow road is capped for A as well, within the 5,000 m2 cap', () => {
+    const { A } = designs(run(rectangle(100, 100), south(8), 'office'));
+    expect(A.totalFloorAreaM2).toBeLessThanOrEqual(5000);
+    expect(A.totalFloorAreaM2).toBeGreaterThan(0.99 * 5000);
+    expect(A.notes).toContain(OFFICE_CAP_NOTE);
+  });
+
+  it('AC-46: an office on a road of exactly 12 m is not capped: no cap note and a passing line', () => {
+    const { A, B } = designs(run(rectangle(40, 50), south(12), 'office'));
+    for (const d of [A, B]) {
+      expect(d.notes.some((n) => n.includes('capped'))).toBe(false);
+      expect(line(d, 'office-floor-area')).toMatchObject({ required: { comparator: '>=', value: 12, unit: 'm' }, achieved: { value: 12, unit: 'm' }, pass: true });
+    }
+    expect(B.totalFloorAreaM2).toBeGreaterThan(5000);
+  });
+
+  it('AC-46: just under 12 m caps, 12 m does not', () => {
+    expect(designs(run(rectangle(40, 50), south(11.99), 'office')).B.totalFloorAreaM2).toBeLessThanOrEqual(5000);
+    expect(designs(run(rectangle(40, 50), south(12), 'office')).B.totalFloorAreaM2).toBeGreaterThan(5000);
+  });
+
+  it('AC-47: a condominium is never capped by the office rule and has no office line', () => {
+    const { A, B } = designs(run(rectangle(40, 50), south(8), 'condominium'));
+    for (const d of [A, B]) {
+      expect(d.notes).not.toContain(OFFICE_CAP_NOTE);
+      expect(d.checklist.some((c) => c.ruleId === 'office-floor-area')).toBe(false);
+    }
+    expect(A.totalFloorAreaM2).toBeGreaterThan(4000);
+  });
+
+  it('AC-47: the condominium checklist is the same line set as before (no office line) on a 12 m road', () => {
+    const { A, B } = designs(run(rectangle(40, 50), south(12), 'condominium'));
+    expect(A.checklist.map((c) => c.ruleId)).not.toContain('office-floor-area');
+    expect(B.checklist.map((c) => c.ruleId)).not.toContain('office-floor-area');
   });
 });

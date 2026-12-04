@@ -1,6 +1,6 @@
 // Helpers for tests: plots are written in metres and converted to longitude/latitude with the inverse projection.
 import { createPlane } from './geo/local-plane';
-import type { EvaluateInput, EvaluateResult, LngLat, MultiPolygon, RoadInput, Ring } from './types';
+import type { BuildingType, EvaluateInput, EvaluateResult, LngLat, MultiPolygon, RoadInput, Ring } from './types';
 import { evaluate } from './evaluate';
 
 /** Centre of the placeholder zone, used as the origin of test plots. */
@@ -24,14 +24,14 @@ export function rectangle(widthM: number, depthM: number, origin: LngLat = TEST_
   ]);
 }
 
-export function run(plot: Ring, roads: readonly RoadInput[]): EvaluateResult {
-  const input: EvaluateInput = { plot, roads, buildingType: 'condominium' };
+export function run(plot: Ring, roads: readonly RoadInput[], buildingType: BuildingType = 'condominium'): EvaluateResult {
+  const input: EvaluateInput = { plot, roads, buildingType };
   return evaluate(input);
 }
 
 /** P1 of the specification: 40 m x 50 m, with the 40 m south side on the road. */
-export function p1(roadWidthM = 12): EvaluateResult {
-  return run(rectangle(40, 50), [{ edgeIndex: 0, widthM: roadWidthM }]);
+export function p1(roadWidthM = 12, buildingType: BuildingType = 'condominium'): EvaluateResult {
+  return run(rectangle(40, 50), [{ edgeIndex: 0, widthM: roadWidthM }], buildingType);
 }
 
 export interface PointM {

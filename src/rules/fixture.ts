@@ -167,7 +167,7 @@ const designBResult = designB();
 export const FIXTURE_RESULT: EvaluateResult = {
   status: 'ok',
   plot: { areaM2: PLOT_AREA_M2, perimeterM: 180, edgeLengthsM: [40, 50, 40, 50], outsideZone: false },
-  rules: buildRuleLines(PLOT_AREA_M2, [ROAD_WIDTH_M]),
+  rules: buildRuleLines(PLOT_AREA_M2, [ROAD_WIDTH_M], 'condominium'),
   warnings: [],
   regimes: {
     A: {

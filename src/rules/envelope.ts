@@ -5,6 +5,7 @@ import type { XY } from './geo/local-plane';
 import type { Line } from './geo/kernel';
 import type { PolygonOps, Shape } from './geo/polygon-ops';
 import { A_MAX_FLOORS, A_SETBACK_M, B_SETBACK_M, FLOOR_HEIGHT_M, HEIGHT_PLANE_SLOPE } from './regulations';
+import type { BuildingType } from './types';
 import type { ValidRoad } from './validate';
 
 /** A footprint smaller than this is treated as empty (nothing a developer could build). */
@@ -29,6 +30,7 @@ export interface PlanContext {
   /** The plot as a counter-clockwise shape. */
   plot: Shape;
   plotAreaM2: number;
+  buildingType: BuildingType;
   roads: ValidRoad[];
   /** The widest road; its height plane governs. */
   governing: ValidRoad;

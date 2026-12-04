@@ -3,6 +3,7 @@ import {
   A_MAX_FLOORS,
   A_SETBACK_M,
   B_SETBACK_M,
+  BUILDING_TYPE_RULES,
   buildRuleLines,
   buildingLineM,
   heightPlaneLimitM,
@@ -10,7 +11,7 @@ import {
   requiredOpenSpaceM2,
   requiredTowerRoadWidthM,
 } from './regulations';
-import { footprintCapM2, slimPlateAreaM2 } from './designs';
+import { footprintCapM2, largestAllowedFootprintM2, slimPlateAreaM2 } from './designs';
 
 describe('road building line (AC-16 to AC-19)', () => {
   it('AC-16: an 8 m road puts the line 6 m from the centreline, 2 m inside the road edge', () => {
@@ -45,13 +46,13 @@ describe('height plane (AC-20)', () => {
 
 describe('floor area, open space and footprint (AC-13 to AC-15)', () => {
   it('AC-14: F = 16,000 on 2,000 m2 needs 640 m2 open space, allows a 1,360 m2 footprint, 320 m2 permeable', () => {
-    expect(requiredOpenSpaceM2(2000, 16000)).toBe(640);
-    expect(footprintCapM2(2000, 16000)).toBe(1360);
-    expect(0.5 * requiredOpenSpaceM2(2000, 16000)).toBe(320);
+    expect(requiredOpenSpaceM2(2000, 16000, 'condominium')).toBe(640);
+    expect(footprintCapM2(2000, 16000, 'condominium')).toBe(1360);
+    expect(0.5 * requiredOpenSpaceM2(2000, 16000, 'condominium')).toBe(320);
   });
   it('AC-15: F = 9,800 on 2,000 m2 needs 600 m2 open space and allows a 1,400 m2 footprint', () => {
-    expect(requiredOpenSpaceM2(2000, 9800)).toBe(600);
-    expect(footprintCapM2(2000, 9800)).toBe(1400);
+    expect(requiredOpenSpaceM2(2000, 9800, 'condominium')).toBe(600);
+    expect(footprintCapM2(2000, 9800, 'condominium')).toBe(1400);
   });
 });
 
@@ -74,7 +75,7 @@ describe('regime constants', () => {
 
 describe('rule lines (AC-13, AC-21)', () => {
   it('lists all nine rules with a limit and a source, and the P1 values', () => {
-    const lines = buildRuleLines(2000, [12]);
+    const lines = buildRuleLines(2000, [12], 'condominium');
     expect(lines.map((l) => l.id)).toEqual([
       'far',
       'open-space',
@@ -97,8 +98,8 @@ describe('rule lines (AC-13, AC-21)', () => {
     expect(byId['building-line']!.valueForPlot).toBeCloseTo(1.2, 12);
   });
   it('leaves the road-dependent value empty until a road is chosen, and uses the largest line for several roads', () => {
-    expect(buildRuleLines(2000, []).find((l) => l.id === 'building-line')!.valueForPlot).toBeNull();
-    expect(buildRuleLines(2000, [8, 16]).find((l) => l.id === 'building-line')!.valueForPlot).toBe(2);
+    expect(buildRuleLines(2000, [], 'condominium').find((l) => l.id === 'building-line')!.valueForPlot).toBeNull();
+    expect(buildRuleLines(2000, [8, 16], 'condominium').find((l) => l.id === 'building-line')!.valueForPlot).toBe(2);
   });
 });
 
@@ -116,6 +117,85 @@ describe('tower access rule (AC-34, AC-35, AC-36)', () => {
     expect(qualifiesForTower({ widthM: 18, lengthM: 40 }, 40000)).toBe(true);
   });
   it('the footprint cap uses the same open-space rule as the checklist', () => {
-    expect(footprintCapM2(2000, 16000)).toBe(2000 - requiredOpenSpaceM2(2000, 16000));
+    expect(footprintCapM2(2000, 16000, 'condominium')).toBe(2000 - requiredOpenSpaceM2(2000, 16000, 'condominium'));
+  });
+});
+
+describe('building types: open space (AC-42, AC-43, AC-47)', () => {
+  it('holds the owner-confirmed values with their sources', () => {
+    expect(BUILDING_TYPE_RULES.condominium.openSpaceSiteRatio).toBe(0.3);
+    expect(BUILDING_TYPE_RULES.condominium.largeFloorArea).toBeNull();
+    expect(BUILDING_TYPE_RULES.office.openSpaceSiteRatio).toBe(0.1);
+    expect(BUILDING_TYPE_RULES.office.openSpaceSource.document).toContain('Building Control Ordinance (BMA, 2001)');
+    expect(BUILDING_TYPE_RULES.office.openSpaceSource.clause).toContain('Clause 52');
+    expect(BUILDING_TYPE_RULES.office.openSpaceSource.document).toContain('Ministerial Regulation 33');
+    expect(BUILDING_TYPE_RULES.office.openSpaceSource.clause).toContain('Clause 6');
+    const large = BUILDING_TYPE_RULES.office.largeFloorArea!;
+    expect(large.aboveM2).toBe(5000);
+    expect(large.minRoadM).toBe(12);
+    expect(large.source.document).toContain('2013');
+    expect(large.source.clause).toContain('Clause 17');
+  });
+
+  it('AC-42: office on 2,000 m2 with F = 4,000 needs 200 m2 of open space and allows a 1,800 m2 footprint', () => {
+    expect(requiredOpenSpaceM2(2000, 4000, 'office')).toBe(200);
+    expect(footprintCapM2(2000, 4000, 'office')).toBe(1800);
+    expect(largestAllowedFootprintM2(2000, 4000, 'office', 5000)).toBe(1800);
+  });
+
+  it('AC-43: office with F = 16,000 needs 640 m2 (the 4% term governs), the same as a condominium', () => {
+    expect(requiredOpenSpaceM2(2000, 16000, 'office')).toBe(640);
+    expect(requiredOpenSpaceM2(2000, 16000, 'condominium')).toBe(640);
+  });
+
+  it('AC-44: the largest allowed footprint on P1 is 1,400 m2 for a condominium and 1,496 m2 for an office (ground step 1,496 m2)', () => {
+    expect(largestAllowedFootprintM2(2000, 9999, 'condominium', 1496)).toBeCloseTo(1400, 6);
+    expect(largestAllowedFootprintM2(2000, 9999, 'office', 1496)).toBe(1496);
+  });
+
+  it('a zero plot with zero floor area needs zero open space', () => {
+    expect(requiredOpenSpaceM2(0, 0, 'office')).toBe(0);
+  });
+});
+
+describe('building types: rule lines (AC-43, AC-47)', () => {
+  const byId = (type: 'condominium' | 'office') => Object.fromEntries(buildRuleLines(2000, [12], type).map((l) => [l.id, l]));
+
+  it('AC-47: a condominium reads max(30% of plot, 4% of floor area) and has no office floor-area line', () => {
+    const lines = buildRuleLines(2000, [12], 'condominium');
+    expect(lines.some((l) => l.id === 'office-floor-area')).toBe(false);
+    expect(byId('condominium')['open-space']!.limit).toBe('max(30% of plot, 4% of floor area)');
+  });
+
+  it('AC-43: an office reads max(10% of plot, 4% of floor area) with the ordinance and regulation as its source', () => {
+    const open = byId('office')['open-space']!;
+    expect(open.limit).toBe('max(10% of plot, 4% of floor area)');
+    expect(open.source).toEqual(BUILDING_TYPE_RULES.office.openSpaceSource);
+    expect(open.valueForPlot).toBe(640);
+  });
+
+  it('an office adds one office-floor-area line, last, that names the rail-station gap', () => {
+    const lines = buildRuleLines(2000, [12], 'office');
+    expect(lines.map((l) => l.id)).toEqual([
+      'far',
+      'open-space',
+      'open-space-definition',
+      'permeable',
+      'building-line',
+      'height-plane',
+      'mid-rise',
+      'tower',
+      'tower-access',
+      'office-floor-area',
+    ]);
+    const line = lines[lines.length - 1]!;
+    expect(line.limit.endsWith('(rail-station exception not checked)')).toBe(true);
+    expect(line.limit).toContain('5,000');
+    expect(line.limit).toContain('12 m');
+    expect(line.source).toEqual(BUILDING_TYPE_RULES.office.largeFloorArea!.source);
+  });
+
+  it('needs-road plots get the same lines (no road is needed to list a rule)', () => {
+    expect(buildRuleLines(2000, [], 'office').some((l) => l.id === 'office-floor-area')).toBe(true);
   });
 });

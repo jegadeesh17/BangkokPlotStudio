@@ -1,6 +1,6 @@
 // Every number from the specification's rules table lives here, with its source. Nothing else in the engine
 // writes these numbers as literals.
-import type { RuleLine, SourceRef } from './types';
+import type { BuildingType, RuleLine, SourceRef } from './types';
 
 export const SRC_PLAN: SourceRef = { document: 'Bangkok Comprehensive Plan B.E. 2556 (2013)', clause: 'Clause 17 (ย.10)' };
 export const SRC_PLAN_ORDINANCE: SourceRef = {
@@ -11,6 +11,14 @@ export const SRC_OPEN_SPACE_DEFINITION: SourceRef = { document: 'Open-space defi
 export const SRC_MR55: SourceRef = { document: 'Ministerial Regulation 55', clause: 'Road building line and height plane' };
 export const SRC_BMA_2001: SourceRef = { document: 'Building Control Ordinance (BMA, 2001)', clause: 'Mid-rise buildings' };
 export const SRC_MR33: SourceRef = { document: 'Ministerial Regulation 33', clause: 'High-rise and extra-large buildings' };
+export const SRC_OFFICE_OPEN_SPACE: SourceRef = {
+  document: 'Building Control Ordinance (BMA, 2001); Ministerial Regulation 33',
+  clause: 'Clause 52; Clause 6 (non-residential: 10% of plot area)',
+};
+export const SRC_PLAN_COMMERCE: SourceRef = {
+  document: 'Bangkok Comprehensive Plan B.E. 2556 (2013)',
+  clause: 'Clause 17 (ย.10, conditional uses: commerce over 5,000 m²)',
+};
 
 // Plot validation
 export const MIN_PLOT_AREA_M2 = 100;
@@ -20,7 +28,6 @@ export const MAX_ROAD_WIDTH_M = 100;
 
 // Floor area and open space
 export const FAR_LIMIT = 8;
-export const OPEN_SPACE_SITE_RATIO = 0.3;
 export const OPEN_SPACE_FLOOR_RATIO = 0.04;
 export const OPEN_SPACE_MAX_STRUCTURE_HEIGHT_M = 1.2;
 export const PERMEABLE_SHARE = 0.5;
@@ -60,9 +67,35 @@ export function heightPlaneLimitM(roadWidthM: number, distanceFromRoadEdgeM: num
   return HEIGHT_PLANE_SLOPE * (roadWidthM + distanceFromRoadEdgeM);
 }
 
-/** Open space a design must provide: max(30% of the plot, 4% of its floor area). */
-export function requiredOpenSpaceM2(plotAreaM2: number, floorAreaM2: number): number {
-  return Math.max(OPEN_SPACE_SITE_RATIO * plotAreaM2, OPEN_SPACE_FLOOR_RATIO * floorAreaM2);
+/** What differs between building types (ADR-0022); every other rule is shared. */
+export interface BuildingTypeRules {
+  /** Share of the plot area that must stay open, before the 4%-of-floor-area term. */
+  openSpaceSiteRatio: number;
+  openSpaceSource: SourceRef;
+  /** Floor area above `aboveM2` is allowed only on a road at least `minRoadM` wide; null when there is no such rule. */
+  largeFloorArea: { aboveM2: number; minRoadM: number; source: SourceRef } | null;
+}
+
+export const BUILDING_TYPE_RULES: Record<BuildingType, BuildingTypeRules> = {
+  condominium: { openSpaceSiteRatio: 0.3, openSpaceSource: SRC_PLAN_ORDINANCE, largeFloorArea: null },
+  office: {
+    openSpaceSiteRatio: 0.1,
+    openSpaceSource: SRC_OFFICE_OPEN_SPACE,
+    largeFloorArea: { aboveM2: 5000, minRoadM: 12, source: SRC_PLAN_COMMERCE },
+  },
+};
+
+/** Open space a design must provide: max(site ratio x plot, 4% of its floor area); the ratio is 30% for a condominium, 10% for an office. */
+export function requiredOpenSpaceM2(plotAreaM2: number, floorAreaM2: number, type: BuildingType): number {
+  return Math.max(BUILDING_TYPE_RULES[type].openSpaceSiteRatio * plotAreaM2, OPEN_SPACE_FLOOR_RATIO * floorAreaM2);
+}
+
+/** Whole-percent form of a share, so 0.3 reads "30" and not 30.000000000000004. */
+const percent = (share: number): number => Math.round(share * 100);
+
+/** The open-space rule in words, for the rules list and the checklists. */
+export function openSpaceRuleText(type: BuildingType): string {
+  return `max(${percent(BUILDING_TYPE_RULES[type].openSpaceSiteRatio)}% of plot, ${percent(OPEN_SPACE_FLOOR_RATIO)}% of floor area)`;
 }
 
 /** A road side counts as 12 m long within 1 cm, so a side drawn at 12 m is not lost to rounding in the projection. */
@@ -87,10 +120,11 @@ export function qualifiesForTower(road: { widthM: number; lengthM: number }, flo
 }
 
 /** The rules panel lines. `roads` holds only valid roads; with none, the road-dependent value is null. */
-export function buildRuleLines(plotAreaM2: number, roadWidthsM: readonly number[]): RuleLine[] {
+export function buildRuleLines(plotAreaM2: number, roadWidthsM: readonly number[], type: BuildingType): RuleLine[] {
   const maxFloorArea = FAR_LIMIT * plotAreaM2;
   const largestLine = roadWidthsM.length > 0 ? Math.max(...roadWidthsM.map(buildingLineM)) : null;
-  return [
+  const large = BUILDING_TYPE_RULES[type].largeFloorArea;
+  const lines: RuleLine[] = [
     {
       id: 'far',
       label: 'Floor area ratio',
@@ -101,11 +135,11 @@ export function buildRuleLines(plotAreaM2: number, roadWidthsM: readonly number[
     },
     {
       id: 'open-space',
-      label: 'Open space',
-      limit: `At least the larger of ${OPEN_SPACE_SITE_RATIO * 100}% of the plot and ${OPEN_SPACE_FLOOR_RATIO * 100}% of the floor area (value shown at full floor area)`,
-      valueForPlot: requiredOpenSpaceM2(plotAreaM2, maxFloorArea),
+      label: 'Open space (value shown at full floor area)',
+      limit: openSpaceRuleText(type),
+      valueForPlot: requiredOpenSpaceM2(plotAreaM2, maxFloorArea, type),
       unit: 'm2',
-      source: SRC_PLAN_ORDINANCE,
+      source: BUILDING_TYPE_RULES[type].openSpaceSource,
     },
     {
       id: 'open-space-definition',
@@ -165,4 +199,15 @@ export function buildRuleLines(plotAreaM2: number, roadWidthsM: readonly number[
       source: SRC_MR33,
     },
   ];
+  if (large) {
+    lines.push({
+      id: 'office-floor-area',
+      label: 'Office floor area and road width',
+      limit: `Over ${large.aboveM2.toLocaleString('en-US')} m2 of floor area only on a road at least ${large.minRoadM} m wide (rail-station exception not checked)`,
+      valueForPlot: large.aboveM2,
+      unit: 'm2',
+      source: large.source,
+    });
+  }
+  return lines;
 }

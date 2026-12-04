@@ -11,8 +11,10 @@ import {
   A_MAX_FLOOR_AREA_M2,
   A_MAX_HEIGHT_M,
   B_MIN_FRONTAGE_M,
+  BUILDING_TYPE_RULES,
   FAR_LIMIT,
   FLOOR_HEIGHT_M,
+  OPEN_SPACE_FLOOR_RATIO,
   OPEN_SPACE_MAX_STRUCTURE_HEIGHT_M,
   PERMEABLE_SHARE,
   hasTowerFrontage,
@@ -181,10 +183,14 @@ export function buildDesign(ctx: PlanContext, env: EnvelopeGeometry, draft: Desi
     ...(totalFloorAreaM2 <= floorAreaLimit(farLimit) ? {} : { reason: `Total floor area is ${fmt(totalFloorAreaM2)} m².` }),
   });
 
-  const requiredOpen = requiredOpenSpaceM2(ctx.plotAreaM2, totalFloorAreaM2);
+  const officeLine = officeFloorAreaLine(ctx, totalFloorAreaM2);
+  if (officeLine) checklist.push(officeLine);
+
+  const requiredOpen = requiredOpenSpaceM2(ctx.plotAreaM2, totalFloorAreaM2, ctx.buildingType);
+  const sitePercent = Math.round(BUILDING_TYPE_RULES[ctx.buildingType].openSpaceSiteRatio * 100);
   checklist.push({
     ruleId: 'open-space',
-    label: 'Open space (larger of 30% of the plot and 4% of the floor area)',
+    label: `Open space (larger of ${sitePercent}% of the plot and ${Math.round(OPEN_SPACE_FLOOR_RATIO * 100)}% of the floor area)`,
     required: { comparator: '>=', value: requiredOpen, unit: 'm2' },
     achieved: { value: openSpaceM2, unit: 'm2' },
     pass: openSpaceM2 >= requiredOpen - 1e-6,
@@ -208,6 +214,29 @@ export function buildDesign(ctx: PlanContext, env: EnvelopeGeometry, draft: Desi
   });
 
   return assemble(draft, plane, { totalFloorAreaM2, footprintAreaM2, openSpaceM2, permeableM2, heightM, checklist });
+}
+
+/**
+ * The office floor-area condition (AC-45, AC-46), or null for a building type without one. On a road at least as wide as
+ * the rule asks, it passes; on a narrower road the floor area is held to the cap, which the generators already apply.
+ */
+function officeFloorAreaLine(ctx: PlanContext, totalFloorAreaM2: number): CheckLine | null {
+  const rule = BUILDING_TYPE_RULES[ctx.buildingType].largeFloorArea;
+  if (!rule) return null;
+  const w = ctx.governing.widthM;
+  const label = `Floor area over ${fmt(rule.aboveM2)} m² needs a road at least ${rule.minRoadM} m wide`;
+  if (w >= rule.minRoadM) {
+    return { ruleId: 'office-floor-area', label, required: { comparator: '>=', value: rule.minRoadM, unit: 'm' }, achieved: { value: w, unit: 'm' }, pass: true };
+  }
+  const pass = totalFloorAreaM2 <= rule.aboveM2;
+  return {
+    ruleId: 'office-floor-area',
+    label,
+    required: { comparator: '<=', value: rule.aboveM2, unit: 'm2' },
+    achieved: { value: totalFloorAreaM2, unit: 'm2' },
+    pass,
+    ...(pass ? {} : { reason: `Total floor area is ${fmt(totalFloorAreaM2)} m².` }),
+  };
 }
 
 /** Tower access (AC-34, AC-36): a plot side of at least 12 m on a road at least 10 m wide (18 m above 30,000 m2). */

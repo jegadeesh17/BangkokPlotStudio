@@ -6,11 +6,14 @@ import { stepStartDistanceM } from './envelope';
 import type { EnvelopeGeometry, PlanContext } from './envelope';
 import {
   A_MAX_FLOOR_AREA_M2,
+  A_MAX_FLOORS,
   B_NARROW_ROAD_FAR_CAP_M2,
+  BUILDING_TYPE_RULES,
   FAR_LIMIT,
   qualifiesForTower,
   requiredOpenSpaceM2,
 } from './regulations';
+import type { BuildingType } from './types';
 import type { ValidRoad } from './validate';
 
 /** No floor of either design is smaller than this (ADR-0021): about the smallest floor a lift and stair core can serve. */
@@ -44,9 +47,30 @@ export interface DesignDraft {
 }
 
 /** Footprint cap: the plot less the open space the target floor area requires. */
-export function footprintCapM2(plotAreaM2: number, targetFloorAreaM2: number): number {
-  return plotAreaM2 - requiredOpenSpaceM2(plotAreaM2, targetFloorAreaM2);
+export function footprintCapM2(plotAreaM2: number, targetFloorAreaM2: number, type: BuildingType): number {
+  return plotAreaM2 - requiredOpenSpaceM2(plotAreaM2, targetFloorAreaM2, type);
 }
+
+/** The largest footprint a design may have: the footprint cap or the ground step's area, whichever is smaller (AC-44). */
+export function largestAllowedFootprintM2(
+  plotAreaM2: number,
+  targetFloorAreaM2: number,
+  type: BuildingType,
+  groundStepAreaM2: number,
+): number {
+  return Math.min(footprintCapM2(plotAreaM2, targetFloorAreaM2, type), groundStepAreaM2);
+}
+
+/**
+ * The floor-area cap a building type puts on the plot's widest road, or null when none applies: an office on a road
+ * narrower than its minimum may not exceed 5,000 m2 (ADR-0022). It lowers a target and explains itself; it never fails a design.
+ */
+export function largeFloorAreaCapM2(ctx: PlanContext): number | null {
+  const rule = BUILDING_TYPE_RULES[ctx.buildingType].largeFloorArea;
+  return rule && ctx.governing.widthM < rule.minRoadM ? rule.aboveM2 : null;
+}
+
+const roadCapNote = (capM2: number): string => `Road width capped floor area at ${capM2.toLocaleString('en-US')} m².`;
 
 /** The whole-m2 floor area a limit allows, with 1 cm2 of tolerance for the longitude/latitude round trip of a plot. */
 export function floorAreaLimit(limitM2: number): number {
@@ -157,35 +181,98 @@ const EMPTY_DRAFT = (id: 'A' | 'B', targetFloorAreaM2: number, notes: string[]):
   notes,
 });
 
-/** Design A: the widest allowed plate, floors 1 to 7, whole floors of at least 400 m2, total floor area under 10,000 m2. */
-export function generateDesignA(ctx: PlanContext, env: EnvelopeGeometry): DesignDraft {
-  const target = Math.min(FAR_LIMIT * ctx.plotAreaM2, A_TARGET_FLOOR_AREA_M2);
-  const ground = env.steps[0];
-  if (!ground) return EMPTY_DRAFT('A', target, ['No buildable area after setbacks.']);
-  const allowed = Math.min(footprintCapM2(ctx.plotAreaM2, target), ground.areaM2);
-  const plate = plateForArea(ctx, ground.footprint, allowed).shape;
+/** A fill candidate must reach this share of Design A's target to count as filling it (ADR-0026). */
+const A_FILL_SHARE = 0.99;
+
+/** A plate stacked into floors, with the reason stacking stopped. */
+interface AStack {
+  floors: FloorDraft[];
+  total: number;
+  /** True when the next floor would have passed the floor-area limit (not the floor-count, height-plane or minimum-plate limit). */
+  stoppedByLimit: boolean;
+}
+
+/** Stacks whole floors of at least 400 m2 while the measured running total stays under 10,000 m2 (and at most `capM2` when given). */
+function stackDesignA(ctx: PlanContext, env: EnvelopeGeometry, plate: Shape, capM2: number | null): AStack {
   const floors: FloorDraft[] = [];
   let measured = 0;
+  let stoppedByLimit = false;
   for (let k = 1; k <= maxStepCount(env); k++) {
     const shape = floorShape(ctx, plate, k);
     const area = ctx.ops.area(shape);
     const areaM2 = Math.floor(area);
-    if (areaM2 < MIN_FLOOR_PLATE_M2 || measured + area >= A_MAX_FLOOR_AREA_M2) break;
+    if (areaM2 < MIN_FLOOR_PLATE_M2) break;
+    if (measured + area >= A_MAX_FLOOR_AREA_M2 || (capM2 !== null && measured + area > capM2)) {
+      stoppedByLimit = true;
+      break;
+    }
     floors.push({ level: k, shape, areaM2 });
     measured += area;
   }
-  return { id: 'A', floors, targetFloorAreaM2: target, notes: [] };
+  return { floors, total: floors.reduce((s, f) => s + f.areaM2, 0), stoppedByLimit };
+}
+
+/** Design A's floor-area target: the FAR and mid-rise limits, lowered to the road cap when one applies. */
+function designATarget(ctx: PlanContext): { uncapped: number; capM2: number | null; target: number } {
+  const capM2 = largeFloorAreaCapM2(ctx);
+  const uncapped = Math.min(FAR_LIMIT * ctx.plotAreaM2, A_TARGET_FLOOR_AREA_M2);
+  return { uncapped, capM2, target: capM2 === null ? uncapped : Math.min(uncapped, capM2) };
+}
+
+/** Total floor area of Design A's widest allowed plate stacked alone, the rule before ADR-0026. For tests only: Design A never falls below it. */
+export function designABaselineTotalM2(ctx: PlanContext, env: EnvelopeGeometry): number {
+  const { capM2, target } = designATarget(ctx);
+  const ground = env.steps[0];
+  if (!ground) return 0;
+  const allowed = largestAllowedFootprintM2(ctx.plotAreaM2, target, ctx.buildingType, ground.areaM2);
+  return stackDesignA(ctx, env, plateForArea(ctx, ground.footprint, allowed).shape, capM2).total;
+}
+
+/**
+ * Design A: whole floors of at least 400 m2 on one plate, at most 7, under 10,000 m2 in total (at most 5,000 m2 when the
+ * road caps an office). The baseline plate is the widest allowed. When the next floor would have passed the limit,
+ * smaller plates sized to the target are tried and the widest that fills at least 99% of it wins; otherwise the
+ * candidate with the largest total does, the baseline on ties (ADR-0026).
+ */
+export function generateDesignA(ctx: PlanContext, env: EnvelopeGeometry): DesignDraft {
+  const { uncapped, capM2, target } = designATarget(ctx);
+  const ground = env.steps[0];
+  if (!ground) return EMPTY_DRAFT('A', target, ['No buildable area after setbacks.']);
+  const allowed = largestAllowedFootprintM2(ctx.plotAreaM2, target, ctx.buildingType, ground.areaM2);
+
+  const baseline = stackDesignA(ctx, env, plateForArea(ctx, ground.footprint, allowed).shape, capM2);
+  let best = baseline;
+  // A baseline that already fills the target is the widest plate that does, so there is nothing to search for.
+  if (baseline.stoppedByLimit && baseline.total < A_FILL_SHARE * target && allowed > 0) {
+    for (let n = Math.max(1, Math.ceil(target / allowed)); n <= A_MAX_FLOORS; n++) {
+      const plateAreaM2 = target / n;
+      if (plateAreaM2 < MIN_FLOOR_PLATE_M2) continue;
+      const candidate = stackDesignA(ctx, env, plateForArea(ctx, ground.footprint, plateAreaM2).shape, capM2);
+      if (candidate.total >= A_FILL_SHARE * target) {
+        best = candidate;
+        break;
+      }
+      if (candidate.total > best.total) best = candidate;
+    }
+  }
+
+  // A design with no floors has nothing to explain: its checklist and the too-small flag say why.
+  const notes = best.floors.length > 0 && capM2 !== null && uncapped > capM2 ? [roadCapNote(capM2)] : [];
+  return { id: 'A', floors: best.floors, targetFloorAreaM2: target, notes };
 }
 
 /** Design B: a slim plate stacked to the target floor area, the top floor trimmed to hit it (never above it). */
 export function generateDesignB(ctx: PlanContext, env: EnvelopeGeometry): DesignDraft {
-  const { targetM2, capped } = towerTarget(ctx.plotAreaM2, ctx.roads);
+  const { targetM2: roadTargetM2, capped } = towerTarget(ctx.plotAreaM2, ctx.roads);
+  const capM2 = largeFloorAreaCapM2(ctx);
+  const officeCapM2 = capM2 !== null && roadTargetM2 > capM2 ? capM2 : null;
+  const targetM2 = officeCapM2 ?? roadTargetM2;
   const target = floorAreaLimit(targetM2);
   const ground = env.steps[0];
   if (!ground) return EMPTY_DRAFT('B', target, ['No buildable area after setbacks.']);
 
   const stepCount = maxStepCount(env);
-  const allowed = Math.min(footprintCapM2(ctx.plotAreaM2, target), ground.areaM2);
+  const allowed = largestAllowedFootprintM2(ctx.plotAreaM2, target, ctx.buildingType, ground.areaM2);
   const base = ground.footprint;
   // The measured (unrounded) floor area the plate stacks to; the drawn geometry is what the limits apply to.
   const reachable = (plate: Shape): number => sum(stackAreas(ctx, plate, stepCount));
@@ -220,9 +307,8 @@ export function generateDesignB(ctx: PlanContext, env: EnvelopeGeometry): Design
   if (floors.length === 0) return { id: 'B', floors, targetFloorAreaM2: target, notes: [] };
 
   const notes: string[] = [];
-  if (capped) {
-    notes.push(`Road width capped floor area at ${B_NARROW_ROAD_FAR_CAP_M2.toLocaleString('en-US')} m².`);
-  }
+  if (officeCapM2 !== null) notes.push(roadCapNote(officeCapM2));
+  else if (capped) notes.push(roadCapNote(B_NARROW_ROAD_FAR_CAP_M2));
   const reached = floors.reduce((s, f) => s + f.areaM2, 0);
   if (limited && reached < target) {
     notes.push(

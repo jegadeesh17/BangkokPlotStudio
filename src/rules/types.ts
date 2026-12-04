@@ -9,10 +9,11 @@ export interface RoadInput {
   edgeIndex: number;
   widthM: number;
 } // edge i runs plot[i] -> plot[(i + 1) % n]
+export type BuildingType = 'condominium' | 'office';
 export interface EvaluateInput {
   plot: Ring;
   roads: readonly RoadInput[];
-  buildingType: 'condominium';
+  buildingType: BuildingType;
 }
 
 export type EvaluateResult =
@@ -60,7 +61,8 @@ export type RuleId =
   | 'height-plane'
   | 'mid-rise'
   | 'tower'
-  | 'tower-access';
+  | 'tower-access'
+  | 'office-floor-area'; // office only
 export interface RuleLine {
   id: RuleId;
   label: string;

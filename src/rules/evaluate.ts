@@ -10,7 +10,7 @@ import { buildRuleLines } from './regulations';
 import { preparePlot, prepareRoads } from './validate';
 import type { PreparedPlot } from './validate';
 import { ZONE_OUTLINE } from './zone';
-import type { Envelope, EvaluateInput, EvaluateResult, Issue, PlotFacts, RegimeResult } from './types';
+import type { BuildingType, Envelope, EvaluateInput, EvaluateResult, Issue, PlotFacts, RegimeResult } from './types';
 
 const OUTSIDE_ZONE_TOLERANCE_M2 = 0.01;
 
@@ -38,7 +38,9 @@ export function evaluate(input: EvaluateInput): EvaluateResult {
     edgeLengthsM: plot.edgeLengthsM,
     outsideZone,
   };
-  const rules = buildRuleLines(plot.areaM2, roads.map((r) => r.widthM));
+  // The input type is closed, but a value from outside the typed code (a damaged link) must not throw: use the default.
+  const buildingType: BuildingType = input.buildingType === 'office' ? 'office' : 'condominium';
+  const rules = buildRuleLines(plot.areaM2, roads.map((r) => r.widthM), buildingType);
   if (roads.length === 0) return { status: 'needs-road', plot: facts, rules, warnings };
 
   const ctx: PlanContext = {
@@ -46,6 +48,7 @@ export function evaluate(input: EvaluateInput): EvaluateResult {
     ring: plot.ring,
     plot: plotShape,
     plotAreaM2: plot.areaM2,
+    buildingType,
     roads,
     governing: governingRoad(roads),
   };

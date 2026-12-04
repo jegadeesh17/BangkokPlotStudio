@@ -80,9 +80,16 @@ describe('index exports', () => {
     expect(parseRoadWidth('12')).toEqual({ ok: true, widthM: 12 });
   });
 
-  it('AC-12: the engine only knows the condominium building type', () => {
-    const input = { plot: rectangle(40, 50), roads: [{ edgeIndex: 0, widthM: 12 }], buildingType: 'condominium' as const };
-    expect(evaluate(input).status).toBe('ok');
+  it('AC-40: the engine accepts both building types', () => {
+    const input = { plot: rectangle(40, 50), roads: [{ edgeIndex: 0, widthM: 12 }] };
+    expect(evaluate({ ...input, buildingType: 'condominium' }).status).toBe('ok');
+    expect(evaluate({ ...input, buildingType: 'office' }).status).toBe('ok');
+  });
+
+  it('a building type from outside the typed code does not throw and is treated as a condominium', () => {
+    const input = { plot: rectangle(40, 50), roads: [{ edgeIndex: 0, widthM: 12 }] };
+    const odd = evaluate({ ...input, buildingType: 'hotel' as unknown as 'office' });
+    expect(JSON.stringify(odd)).toBe(JSON.stringify(evaluate({ ...input, buildingType: 'condominium' })));
   });
 });
 
@@ -96,5 +103,40 @@ describe('result statuses', () => {
     const c = JSON.stringify(run(rectangle(40, 50), [{ edgeIndex: 1, widthM: 12 }]));
     const d = JSON.stringify(run(rectangle(40, 51), [{ edgeIndex: 0, widthM: 12 }]));
     expect(new Set([a, b, c, d]).size).toBe(4);
+  });
+});
+
+describe('building type in the result (AC-43, AC-46, AC-47)', () => {
+  it('AC-47: a condominium result has no office-floor-area rule line or checklist line and 30% open space', () => {
+    const ok = expectOk(p1(12, 'condominium'));
+    expect(ok.rules.some((r) => r.id === 'office-floor-area')).toBe(false);
+    expect(ok.rules.find((r) => r.id === 'open-space')!.limit).toBe('max(30% of plot, 4% of floor area)');
+    for (const r of [ok.regimes.A, ok.regimes.B]) {
+      expect(r.design.checklist.some((c) => c.ruleId === 'office-floor-area')).toBe(false);
+    }
+  });
+
+  it('AC-43: an office result shows the 10% rule with its source and the office-floor-area rule line', () => {
+    const ok = expectOk(p1(12, 'office'));
+    const open = ok.rules.find((r) => r.id === 'open-space')!;
+    expect(open.limit).toBe('max(10% of plot, 4% of floor area)');
+    expect(open.source.clause).toContain('Clause 52');
+    expect(open.valueForPlot).toBeCloseTo(640, 3);
+    expect(ok.rules.find((r) => r.id === 'office-floor-area')!.limit).toContain('(rail-station exception not checked)');
+  });
+
+  it('a needs-road office result still lists the office rule line', () => {
+    const result = run(rectangle(40, 50), [], 'office');
+    expect(result.status).toBe('needs-road');
+    if (result.status === 'needs-road') expect(result.rules.some((r) => r.id === 'office-floor-area')).toBe(true);
+  });
+
+  it('AC-46: both checklists of an office on a 12 m road carry a passing office-floor-area line', () => {
+    const ok = expectOk(p1(12, 'office'));
+    for (const r of [ok.regimes.A, ok.regimes.B]) {
+      const lines = r.design.checklist.filter((c) => c.ruleId === 'office-floor-area');
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatchObject({ required: { comparator: '>=', value: 12, unit: 'm' }, achieved: { value: 12, unit: 'm' }, pass: true });
+    }
   });
 });
