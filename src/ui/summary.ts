@@ -1,13 +1,11 @@
 // "What you can build": the floor area the plot allows (its binding limit), and the two designs side by side in one table (AC-94, AC-95).
 // The numbers and sentences come from `summaryModel`, which is plain data; `buildSummary` only turns that into elements.
-import type { BuildingType, Design, EvaluateResult } from '../rules';
+import type { BuildingType, Design } from '../rules';
 import { h } from './dom';
 import { formatArea, formatMetres, superscriptUnits } from './format';
-import { bindingLimit, floorAreaLimits } from './rule-copy';
-import type { FloorAreaLimits } from './rule-copy';
+import { bindingLimit, floorAreaLimits, roadPhrase, TYPE_LABELS } from './rule-copy';
+import type { FloorAreaLimits, OkResult } from './rule-copy';
 import { designVerdict } from './verdict';
-
-type OkResult = Extract<EvaluateResult, { status: 'ok' }>;
 
 export interface SummaryColumn {
   id: Design['id'];
@@ -75,8 +73,6 @@ export function designFacts(design: Design): [string, string][] {
   ];
 }
 
-const TYPE_LABELS: Record<BuildingType, string> = { condominium: 'Condominium', office: 'Office' };
-
 /** Whether the building type's road cap is what limits the floor area, read from the engine's own result. */
 function roadCapBinds(result: OkResult, limits: FloorAreaLimits): boolean {
   if (!limits.roadCap) return false;
@@ -97,7 +93,7 @@ function roadCapBinds(result: OkResult, limits: FloorAreaLimits): boolean {
 export function plotFloorAreaLimit(result: OkResult, buildingType: BuildingType): { m2: number | null; reason: string | null } {
   const limits = floorAreaLimits(result.rules);
   if (limits.roadCap && roadCapBinds(result, limits)) {
-    const road = limits.roadCap.minRoadM === null ? 'a narrow road' : `a road under ${formatMetres(limits.roadCap.minRoadM)}`;
+    const road = roadPhrase(limits.roadCap.minRoadM);
     return { m2: limits.roadCap.m2, reason: `${TYPE_LABELS[buildingType]} on ${road}: capped at ${formatArea(limits.roadCap.m2)}` };
   }
   return { m2: limits.farM2, reason: null };
@@ -113,7 +109,8 @@ export function summaryModel(result: OkResult, buildingType: BuildingType): Summ
   };
 }
 
-function badge(pass: boolean): HTMLElement {
+/** The Pass or Fail badge shown beside a design's result and each of its checks. */
+export function badge(pass: boolean): HTMLElement {
   return h('span', { class: `badge ${pass ? 'pass' : 'fail'}` }, pass ? 'Pass' : 'Fail');
 }
 

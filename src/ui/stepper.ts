@@ -2,7 +2,7 @@
 import type { Regime } from '../app/store';
 import type { BuildingType, EnvelopeStage, EnvelopeStageId } from '../rules';
 import { formatArea, formatMetres, formatVolume } from './format';
-import { bindingLimit } from './rule-copy';
+import { bindingLimit, roadPhrase, TYPE_WITH_ARTICLE } from './rule-copy';
 import type { FloorAreaLimits } from './rule-copy';
 
 export const STAGE_IDS: readonly EnvelopeStageId[] = ['plot', 'building-line', 'setbacks', 'height-plane', 'far-cap'];
@@ -20,8 +20,6 @@ export const HEIGHT_PLANE_EXPLANATION = 'Each point of the building can be at mo
 
 /** The mid-rise height limit of Design A, as the rules list states it. The caption names it when the plane would allow more. */
 const MID_RISE_CAP_M = 23;
-
-const TYPE_NAMES: Record<BuildingType, string> = { condominium: 'a condominium', office: 'an office' };
 
 /**
  * The caption for one step: the rule it applies and what it removed, for the shown design and the chosen building type.
@@ -67,17 +65,17 @@ export function stageCaption(stage: EnvelopeStage, regime: Regime, type: Buildin
  */
 function limitReason(limitM2: number, regime: Regime, type: BuildingType, limits: FloorAreaLimits | null): string {
   const most = formatArea(limitM2);
-  if (regime === 'B' || limits === null) return `the most ${TYPE_NAMES[type]} may have here is ${most}`;
+  if (regime === 'B' || limits === null) return `the most ${TYPE_WITH_ARTICLE[type]} may have here is ${most}`;
   switch (bindingLimit(limits, limitM2)) {
     case 'mid-rise':
       return `a mid-rise building must stay under ${most}`;
     case 'road-cap': {
-      const road = limits.roadCap?.minRoadM == null ? 'a narrow road' : `a road under ${formatMetres(limits.roadCap.minRoadM)}`;
-      return `${TYPE_NAMES[type]} on ${road} may have at most ${most}`;
+      const road = roadPhrase(limits.roadCap?.minRoadM);
+      return `${TYPE_WITH_ARTICLE[type]} on ${road} may have at most ${most}`;
     }
     case 'far':
       return `the floor area ratio allows at most ${most} on this plot`;
     case null:
-      return `the most ${TYPE_NAMES[type]} may have here is ${most}`;
+      return `the most ${TYPE_WITH_ARTICLE[type]} may have here is ${most}`;
   }
 }

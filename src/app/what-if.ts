@@ -64,7 +64,8 @@ function widestRoad(roads: readonly RoadInput[]): RoadInput | null {
   return widest;
 }
 
-const OTHER_TYPE: Record<BuildingType, BuildingType> = { condominium: 'office', office: 'condominium' };
+/** The building type a what-if line compares against. */
+export const OTHER_TYPE: Record<BuildingType, BuildingType> = { condominium: 'office', office: 'condominium' };
 
 /**
  * The inputs to try: the widest road at 10 m and at 12 m when that is wider than it now (only that road changes), then the

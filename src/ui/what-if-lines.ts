@@ -1,20 +1,19 @@
 // The "what if" lines under the summary: what a wider road or the other building type would allow. Pure. Every figure comes
 // from a result the rules engine computed for that change (see `src/app/what-if.ts`), so a line states what the summary shows
 // after the user makes the change; this file only chooses which lines are worth showing and words them.
+import type { Regime } from '../app/store';
+import { OTHER_TYPE } from '../app/what-if';
 import type { WhatIfSet } from '../app/what-if';
 import type { BuildingType, EvaluateResult } from '../rules';
 import { formatArea, formatMetres } from './format';
-import { floorAreaLimits } from './rule-copy';
+import { floorAreaLimits, roadPhrase, TYPE_WITH_ARTICLE } from './rule-copy';
+import type { OkResult } from './rule-copy';
 import { stageCaption } from './stepper';
 import { plotFloorAreaLimit } from './summary';
 import { designVerdict } from './verdict';
 
-type OkResult = Extract<EvaluateResult, { status: 'ok' }>;
-type Regime = 'A' | 'B';
 
 const REGIMES: readonly Regime[] = ['A', 'B'];
-const WITH_ARTICLE: Record<BuildingType, string> = { condominium: 'a condominium', office: 'an office' };
-const OTHER_TYPE: Record<BuildingType, BuildingType> = { condominium: 'office', office: 'condominium' };
 /** A difference under this share of the allowed floor area is reported as "nearly the same". */
 const NOTICEABLE_SHARE = 0.01;
 const MINUS = '−';
@@ -74,7 +73,7 @@ function differenceReason(current: OkResult, other: OkResult, otherType: Buildin
   const officeLimits = floorAreaLimits((otherType === 'office' ? other : current).rules);
   const cap = officeLimits.roadCap;
   const capText = cap === null ? null : formatArea(cap.m2);
-  const road = cap?.minRoadM == null ? 'a narrow road' : `a road under ${formatMetres(cap.minRoadM)}`;
+  const road = roadPhrase(cap?.minRoadM);
   if (capText === null) return 'the two types have different floor-area limits here';
   return otherType === 'office' ? `an office on ${road} is capped at ${capText}` : `a condominium has no ${capText} cap on ${road}`;
 }
@@ -114,7 +113,7 @@ function typeLine(current: OkResult, set: WhatIfSet, type: BuildingType): string
   const found = set.results.find((entry) => entry.variant.kind === 'type');
   if (!found || !isOk(found.result)) return null;
   const other = found.result;
-  const as = `As ${WITH_ARTICLE[otherType]}`;
+  const as = `As ${TYPE_WITH_ARTICLE[otherType]}`;
   const nowAllowed = plotFloorAreaLimit(current, type).m2;
   const otherAllowed = plotFloorAreaLimit(other, otherType).m2;
   if (nowAllowed === null || otherAllowed === null) return null;
