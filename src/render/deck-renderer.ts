@@ -4,7 +4,7 @@ import { PathLayer, ScatterplotLayer, SolidPolygonLayer, TextLayer } from '@deck
 import type { Layer, Position } from '@deck.gl/core';
 import type { IControl, Map as MaplibreMap } from 'maplibre-gl';
 import type { EnvelopeBlock, Floor, LngLat, MultiPolygon, Ring } from '../rules';
-import { COLOURS, LABEL_FONT, type Rgba } from './colours';
+import { COLOURS, LABEL_FONT, OPEN_SPACE, type Rgba } from './colours';
 import type { PickTarget, Scene, SceneEdge, ScenePreview, SceneRenderer } from './scene-types';
 
 export interface DeckRendererOptions {
@@ -24,6 +24,9 @@ interface FloorExtrusion extends Extrusion {
 
 // The editing handles stay visible and grabbable even where a building stands in front of the ground.
 const ALWAYS_ON_TOP = { depthCompare: 'always' } as const;
+
+// The ground sits a hair above the map's own ground so the two never fight for the same depth.
+const OPEN_SPACE_LIFT_M = 0.05;
 
 // Zone outline width and its light halo, in screen pixels. Kept below the plot edges (4 to 8 px) so they stay the focus.
 const ZONE_LINE_PX = 3;
@@ -66,6 +69,10 @@ function floorData(floors: readonly Floor[]): FloorExtrusion[] {
   return floors.flatMap((floor) =>
     extrusions(floor.footprint, floor.baseM, floor.topM).map((e) => ({ ...e, level: floor.level })),
   );
+}
+
+function openSpaceData(ground: MultiPolygon): Position[][][] {
+  return ground.map((polygon) => polygon.map((ring) => withZ(ring, OPEN_SPACE_LIFT_M)));
 }
 
 function closedPath(ring: Ring): Position[] {
@@ -179,6 +186,19 @@ export class DeckSceneRenderer implements SceneRenderer {
       parameters: { depthWriteEnabled: false },
     });
 
+    // Flat on the ground, first among the volumes: the building and envelope draw over it, and it never hides them.
+    const openSpaceLayer = new SolidPolygonLayer<Position[][]>({
+      id: 'open-space',
+      data: scene.openSpace ? openSpaceData(scene.openSpace) : [],
+      getPolygon: (d) => d,
+      extruded: false,
+      filled: true,
+      getFillColor: OPEN_SPACE,
+      material: false,
+      pickable: false,
+      parameters: { depthWriteEnabled: false },
+    });
+
     const design = scene.design;
     const designLayer = new SolidPolygonLayer<FloorExtrusion>({
       id: 'design-floors',
@@ -237,7 +257,7 @@ export class DeckSceneRenderer implements SceneRenderer {
     });
 
     // Opaque design before the translucent envelope, so the envelope blends over it.
-    return [zoneCasing, zoneLine, setbackLayer, designLayer, envelopeLayer, edgeCasing, edgeLayer, ...this.previewLayers(scene.preview), handleLayer, ...this.closeHintLayers(scene.preview)];
+    return [zoneCasing, zoneLine, openSpaceLayer, setbackLayer, designLayer, envelopeLayer, edgeCasing, edgeLayer, ...this.previewLayers(scene.preview), handleLayer, ...this.closeHintLayers(scene.preview)];
   }
 
   // deck.gl's dash extension is a separate package, so the dashes are cut here from the line's length on screen.

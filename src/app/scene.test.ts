@@ -197,6 +197,58 @@ describe('buildScene rule steps', () => {
   });
 });
 
+describe('buildScene open space', () => {
+  const ok = evaluate(FIXTURE_INPUT);
+  if (ok.status !== 'ok') throw new Error('the fixture plot must evaluate to designs');
+  const shown = (regime: 'A' | 'B', result: EvaluateResult = ok, extra: AppAction[] = []): ReturnType<typeof buildScene> =>
+    buildScene(stateAfter([...withRoad, ...extra, { type: 'showDesign', regime }]), result);
+  const withoutFloors = (): EvaluateResult => {
+    const { openSpaceGround: _dropped, ...rest } = ok.regimes.A.design;
+    return { ...ok, regimes: { ...ok.regimes, A: { ...ok.regimes.A, design: { ...rest, floors: [] } } } };
+  };
+
+  // AC-124: the shown design's uncovered ground is what gets drawn.
+  it('AC-124 carries the open-space ground of the shown design on the last step', () => {
+    const ground = ok.regimes.A.design.openSpaceGround;
+    expect(ground && ground.length).toBeGreaterThan(0);
+    expect(shown('A').openSpace).toBe(ground);
+  });
+
+  // AC-125: switching the shown design changes what is drawn; editing the inputs redraws it from the new result.
+  it('AC-125 follows the selected design and the latest result', () => {
+    const a = ok.regimes.A.design.openSpaceGround;
+    const b = ok.regimes.B.design.openSpaceGround;
+    expect(a).toBeDefined();
+    expect(b).toBeDefined();
+    expect(shown('B').openSpace).toBe(b);
+    expect(shown('B').openSpace).not.toBe(shown('A').openSpace);
+
+    const edited = evaluate({ ...FIXTURE_INPUT, roads: [{ edgeIndex: 0, widthM: 10 }] });
+    if (edited.status !== 'ok') throw new Error('the edited plot must evaluate to designs');
+    expect(shown('A', edited).openSpace).toBe(edited.regimes.A.design.openSpaceGround);
+    expect(shown('A', edited).openSpace).not.toBe(a);
+  });
+
+  // AC-126: nothing is drawn while there is no complete, valid plot with a road width, or for a design with no floors.
+  it('AC-126 draws no open space for an incomplete or invalid plot, with no road width, or for a design with no floors', () => {
+    expect(buildScene(INITIAL_APP_STATE, null).openSpace ?? null).toBeNull();
+    expect(buildScene(stateAfter(drawP1.slice(0, 3)), null).openSpace ?? null).toBeNull();
+    const invalid: EvaluateResult = { status: 'invalid', issues: [{ code: 'edges-cross', message: 'Plot edges must not cross' }], plotAreaM2: null };
+    expect(buildScene(stateAfter(drawP1), invalid).openSpace ?? null).toBeNull();
+    const needsRoad: EvaluateResult = { status: 'needs-road', plot: ok.plot, rules: [], warnings: [] };
+    expect(buildScene(stateAfter(drawP1), needsRoad).openSpace ?? null).toBeNull();
+    expect(shown('A', withoutFloors()).openSpace ?? null).toBeNull();
+  });
+
+  // AC-124: the open space belongs with the design, so it is drawn only on the last step.
+  it('AC-124 draws no open space on the earlier steps', () => {
+    for (const step of ['plot', 'building-line', 'setbacks', 'height-plane'] as const) {
+      expect(shown('A', ok, [{ type: 'showStage', stage: step }]).openSpace ?? null, step).toBeNull();
+    }
+    expect(shown('A', ok, [{ type: 'showStage', stage: 'far-cap' }]).openSpace).toBe(ok.regimes.A.design.openSpaceGround);
+  });
+});
+
 describe('buildScene rubber-band preview', () => {
   const cursor: LngLat = [FIXTURE_INPUT.plot[2][0] + 0.0001, FIXTURE_INPUT.plot[2][1] + 0.0001];
   const drawing = (corners: number): AppAction[] => [

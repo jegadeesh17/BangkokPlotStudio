@@ -27,5 +27,8 @@ export const COLOURS = {
   closeLabelBackground: [30, 41, 59, 235] as Rgba,
 };
 
+// Open space: the plot's uncovered ground, a muted warm stone. The legend swatch (--sw-open-space in style.css) matches it.
+export const OPEN_SPACE: Rgba = [196, 178, 148, 255];
+
 // Same stack as the page (--font in style.css), for the one piece of text drawn on the map.
 export const LABEL_FONT = "system-ui, 'Segoe UI', 'Leelawadee UI', Tahoma, sans-serif";

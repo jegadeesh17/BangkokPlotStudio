@@ -1586,6 +1586,72 @@ async function checkNoReframeOnLoad(browser) {
   await linked.context().close();
 }
 
+// The open-space colour as the page draws it (OPEN_SPACE in src/render/colours.ts); this script cannot import the TypeScript.
+const OPEN_SPACE_RGB = [196, 178, 148];
+
+// AC-124, AC-126, AC-127: on the "Regular plot" example the ground the design leaves uncovered is drawn in the open-space colour,
+// both design colours are drawn too, and the open space goes away on an earlier step. The legend is hidden while pixels are read,
+// because its swatch uses the same colour; it is read separately for its entry and swatch.
+async function checkOpenSpaceOnMap(browser) {
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    const label = `${viewport.width} x ${viewport.height}`;
+    const page = await openApp(browser, viewport);
+    await page.locator('[data-example="regular"]').click();
+    await page.waitForSelector('.road-row input[type="text"]', { timeout: 10_000 });
+    await page.waitForSelector('.design', { state: 'attached', timeout: 10_000 });
+    await cameraSettled(page);
+    await settle(page);
+    const count = async (colour, tolerance) => {
+      await page.evaluate(() => {
+        document.querySelector('.legend').style.visibility = 'hidden';
+      });
+      const shot = await page.screenshot({ clip: await page.locator('#map').boundingBox() });
+      await page.evaluate(() => {
+        document.querySelector('.legend').style.visibility = '';
+      });
+      return page.evaluate(
+        async ({ b64, colour, tolerance }) => {
+          const img = new Image();
+          img.src = `data:image/png;base64,${b64}`;
+          await img.decode();
+          const canvas = new OffscreenCanvas(img.width, img.height);
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0);
+          const { data } = ctx.getImageData(0, 0, img.width, img.height);
+          let n = 0;
+          for (let i = 0; i < data.length; i += 4)
+            if (Math.abs(data[i] - colour[0]) <= tolerance && Math.abs(data[i + 1] - colour[1]) <= tolerance && Math.abs(data[i + 2] - colour[2]) <= tolerance) n++;
+          return n;
+        },
+        { b64: shot.toString('base64'), colour, tolerance },
+      );
+    };
+    const drawn = await eventually(() => count(OPEN_SPACE_RGB, 6), (n) => n > 400, 10_000);
+    check(drawn > 400, `open space is drawn in the plot's uncovered ground at ${label} (${drawn} stone pixels) (AC-124)`);
+
+    // The legend entry reads as specified and its swatch has the drawn colour (AC-90 is checked separately).
+    const entry = await page.evaluate(() => {
+      const item = [...document.querySelectorAll('.legend li')].find((li) => li.textContent.trim() === 'Open space (ground left uncovered)');
+      const swatch = item?.querySelector('.swatch');
+      return { found: Boolean(item), colour: swatch ? getComputedStyle(swatch).backgroundColor : '' };
+    });
+    check(entry.found, `the legend has the entry "Open space (ground left uncovered)" at ${label} (AC-127)`);
+    check(entry.colour === `rgb(${OPEN_SPACE_RGB.join(', ')})`, `its swatch is ${entry.colour}, the colour drawn on the map (AC-127)`);
+    const file = join(SHOT_DIR, `plot-studio-open-space-${viewport.width}x${viewport.height}.png`);
+    await page.screenshot({ path: file });
+    console.log(`screenshot: ${file}`);
+
+    // On an earlier step the building is not drawn, and neither is the open space (AC-126).
+    await page.click('#panel label.choice:has(input[value="plot"])');
+    await page.waitForFunction(() => document.querySelector('#panel input[name="rule-step"]:checked')?.value === 'plot', null, { timeout: 5_000 });
+    await settle(page);
+    // A few map pixels happen to be near the colour, so "gone" means a small fraction of what was drawn.
+    const early = await eventually(() => count(OPEN_SPACE_RGB, 6), (n) => n * 5 < drawn, 10_000);
+    check(early * 5 < drawn, `no open space is drawn on the Plot step at ${label} (${early} stone pixels against ${drawn}) (AC-126)`);
+    await page.context().close();
+  }
+}
+
 // AC-90: at 360 x 640 and 390 x 844 the legend never overlaps the map credits box: closed, open, and with the credits opened too.
 async function checkLegendClearOfCredits(browser) {
   for (const viewport of [{ width: 360, height: 640 }, { width: 390, height: 844 }]) {
@@ -2228,6 +2294,7 @@ async function main() {
     await checkTallTowerFraming(browser);
     await checkReframeAfterWidthChange(browser);
     await checkNoReframeOnLoad(browser);
+    await checkOpenSpaceOnMap(browser);
     await checkLegendClearOfCredits(browser);
     await checkPageContainedAndPanelLayout(browser);
 

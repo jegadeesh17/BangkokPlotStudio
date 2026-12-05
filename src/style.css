@@ -40,6 +40,7 @@
   --sw-pass: #0f9488;
   --sw-fail: #dc2626;
   --sw-zone: #7c3aed;
+  --sw-open-space: #c4b294;
 
   /* Type: system stack with Thai fallbacks, a 1.2 scale, tabular numerals for figures */
   --font: system-ui, 'Segoe UI', 'Leelawadee UI', Tahoma, sans-serif;
@@ -1205,6 +1206,10 @@ summary:focus-visible {
 
 .swatch.fail {
   background: var(--sw-fail);
+}
+
+.swatch.open-space {
+  background: var(--sw-open-space);
 }
 
 .swatch.zone {
