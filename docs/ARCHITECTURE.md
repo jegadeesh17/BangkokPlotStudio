@@ -2,9 +2,7 @@
 
 How the tool is built: stack, modules and their seams, data flow, the rules engine's types, geometry, rendering, tests and performance.
 
-Status: FROZEN
-
-The first release's architecture was frozen on 2026-12-04. This revision adds the second release, "Live rules and break-proofing", as a change request against it: every change to a frozen contract is additive (a widened type or an optional field) and is recorded in [ADR-0022](DECISIONS.md#adr-0022-office-as-the-second-building-type-provisional-owner-to-confirm) to [ADR-0028](DECISIONS.md#adr-0028-threejs-not-pursued-in-the-second-release). The project owner accepted it on 2026-12-04 and it is frozen again; from here it changes only through a new ADR that supersedes the one it changes. The third release (2026-12-05) is presentation only and changes no frozen contract; see [Changes in the third release](#changes-in-the-third-release). The fourth release (2026-12-05) adds one optional field to the engine's `Design` result and one to `Scene`, both additive; see [Changes in the fourth release](#changes-in-the-fourth-release). The reasons behind each choice are in [DECISIONS.md](DECISIONS.md); the behaviour it must deliver is in [SPEC.md](SPEC.md).
+Status: current as of 2026-12-05. A change to a contract is recorded as a new ADR in [DECISIONS.md](DECISIONS.md) that supersedes the one it changes.
 
 ## Overview
 
@@ -22,7 +20,7 @@ A static single-page app. The developer draws a plot on a 3D map of Sukhumvit So
 | Example plots on real land, Thai land units | `src/app/examples.ts`, `src/ui/format.ts`; `Basemap.buildingOutlines` (tile query) | [Example plots and Thai land units](#example-plots-and-thai-land-units) | none |
 | Break-proofing | engine tests, basemap, panel, camera, CSS | [Break-proofing](#break-proofing) | none |
 
-If time runs short, features are cut in the order of [ADR-0027](DECISIONS.md#adr-0027-cut-line-for-the-second-release): presentation extras (Thai units, examples, share link), then the edge suggestion, then the stepper. Building type and break-proofing are never cut. No new runtime or development dependency is added. The repository already holds stand-in versions of some of these features; [Stand-in code to delete](#stand-in-code-to-delete) lists them and what replaces each.
+All of it was built, so nothing was cut under [ADR-0027](DECISIONS.md#adr-0027-cut-line-for-the-second-release). No new runtime or development dependency was added.
 
 ## Changes in the third release
 
@@ -48,7 +46,7 @@ Presentation only, recorded in [ADR-0029](DECISIONS.md#adr-0029-clicking-a-sugge
 
 | Change | Where it lives | AC | ADR |
 |---|---|---|---|
-| Open-space shape per design | `src/rules/checklist.ts` (`buildDesign`: plot minus `floors[0].footprint`, absent with no floors); `Design.openSpaceGround?` in `src/rules/types.ts`, exported by `index.ts`; `permeableGround?` only if AC-128 is built | AC-124 to AC-126, AC-128 | ADR-0031 |
+| Open-space shape per design | `src/rules/checklist.ts` (`buildDesign`: plot minus `floors[0].footprint`, absent with no floors); `Design.openSpaceGround?` in `src/rules/types.ts`, exported by `index.ts`; `permeableGround?` not built (AC-128 is an optional stretch) | AC-124 to AC-126, AC-128 | ADR-0031 |
 | Open space on the map | `Scene.openSpace?: MultiPolygon \| null` in `src/render/scene-types.ts`, filled by `buildScene` (`src/app/scene.ts`) from the shown design only when `Scene.design` is drawn; first layer in `src/render/deck-renderer.ts`; colour `OPEN_SPACE` (muted warm stone) in `src/render/colours.ts` | AC-124 to AC-126 | ADR-0031 |
 | Legend entry | `index.html`: `<li><span class="swatch open-space"></span>Open space (ground left uncovered)</li>`; swatch colour in `src/style.css`, equal to `OPEN_SPACE` | AC-127 | none |
 | What-if computation | `src/app/what-if.ts` (new): pure `whatIfVariants(input: EvaluateInput): WhatIfVariant[]` and `createWhatIfRunner({ evaluate, onResult, delayMs = 300 })` with `update(input: EvaluateInput \| null)`; wired in `main.ts` from each frame's engine input | AC-116 to AC-118, AC-122, AC-123 | ADR-0032 |
@@ -97,10 +95,11 @@ The type checker is the static check; there is no ESLint (see [Deliberately simp
 ## Preview and screenshot
 
 - **Preview command:** `npm run dev`, then open http://localhost:5173. For the production bundle: `npm run build && npm run preview`, then http://localhost:4173.
-- **Screenshot command:** `npm run build && npm run check:browser`; the check writes `plot-studio.png` (1440 × 900) to the system temp folder and prints its path. There is no separate Playwright CLI step, because no Playwright browser is downloaded.
+- **Screenshot command:** `npm run build && npm run check:browser`; the check writes `plot-studio.png` (1440 × 900) and about twenty more screenshots (`plot-studio-*.png`) to the system temp folder and prints the main path. `SCREENSHOT_PATH` overrides the main screenshot's path and `SHOT_DIR` the folder for the others. There is no separate Playwright CLI step, because no Playwright browser is downloaded.
 - **Browser check** (`scripts/browser-check.mjs`): starts its own `vite preview` on port 4180 and stops it when done, pass or fail. It launches the locally installed Chrome headless with `chromium.launch({ channel: 'chrome' })` from `playwright-core`, opens `/?test`, waits for `map.loaded()`, and fails on any console or page error, which also catches a crash in the interleaved deck.gl draw ([ADR-0020](DECISIONS.md#adr-0020-deckgl-interleaved-on-maplibre-6-through-a-compatibility-shim)). If the live tiles are slow it reloads once before failing. First-release checks: plot P1 and a 12 m road through the test hook (panel values, both designs and checklists, design toggle, invalid width keeping results, vertex move), the same path with real mouse clicks and keyboard width entry, the building mask, the drawing preview, and a 390 px phone layout, with two screenshots.
 - **Second-release checks** added to the same script: building-type switch on P1 (AC-40, AC-41, AC-44); stepper steps and captions on P1, including the plain height-plane line (AC-49 to AC-54); Thai units (AC-66); the three examples (AC-70 to AC-74) and their sites against the live road and building layers (AC-93, see [Example plots](#example-plots-and-thai-land-units)); a plot drawn along a mapped soi gets a suggested edge (AC-60); a link opened in a fresh browser context restores the plot and totals, and a damaged link shows the fallback message (AC-77, AC-80); "Copy link" with clipboard permission granted (AC-78); one tile request aborted with `page.route` after the first load leaves the map usable (AC-87); a 150 m tower framed at 1280 × 800 and 390 × 844 with no design-colour pixels in the canvas's top rows (AC-89); legend and attribution boxes not overlapping at 360 × 640 and 390 × 844 (AC-90); the pointer hint hidden in desktop Chrome (AC-91).
-- **Test hook:** only when the URL contains `?test`, `main.ts` exposes `window.__plotStudio = { map, dispatch, failNextEvaluate, exampleSiteProblems }`. The check uses `map` to wait for loading and to turn plot coordinates into screen pixels, `dispatch` for fast setup, `failNextEvaluate()` to make the next engine call throw (AC-88, see [Break-proofing](#break-proofing)) and `exampleSiteProblems(id)` to check an example's site against the loaded tiles (AC-93). Nothing else reads it; without `?test` none of it exists.
+- **Later-release checks** added to the same script: the results summary and rule details, the what-if lines, the road-width slider, open space on the map, and the page staying contained with the panel laid out at each width.
+- **Test hook:** only when the URL contains `?test`, `main.ts` exposes `window.__plotStudio = { map, dispatch, roads, vertices, failNextEvaluate, exampleSiteProblems }`. The check uses `map` to wait for loading and to turn plot coordinates into screen pixels, `dispatch` for fast setup, `roads()` and `vertices()` to read the editor's road edges and plot corners, `failNextEvaluate()` to make the next engine call throw (AC-88, see [Break-proofing](#break-proofing)) and `exampleSiteProblems(id)` to check an example's site against the loaded tiles (AC-93). Nothing else reads it; without `?test` none of it exists.
 
 ## Components
 
@@ -244,7 +243,7 @@ export interface Design {
   tooSmallForMinFloor?: boolean;   // buildable after setbacks, but no floor of at least 400 m² fits
   openSpaceGround?: MultiPolygon;  // added (ADR-0031): plot minus floors[0].footprint; absent with no floors;
                                    // its area equals openSpaceM2 within 1 m²
-  permeableGround?: MultiPolygon;  // reserved (ADR-0031), only if AC-128 is built: inside openSpaceGround, area permeableM2
+  permeableGround?: MultiPolygon;  // reserved (ADR-0031), not built (AC-128 is an optional stretch): inside openSpaceGround, area permeableM2
 }
 export interface CheckLine {
   ruleId: RuleId | 'buildable-area' | 'setbacks';
@@ -263,7 +262,7 @@ export function parseRoadWidth(text: string): { ok: true; widthM: number } | { o
 
 ## Building types
 
-[ADR-0022](DECISIONS.md#adr-0022-office-as-the-second-building-type-provisional-owner-to-confirm). The project owner confirmed how the office is modelled (SPEC S11, Q7, Q8): open space at 10% of the plot area, an office counted as "commerce", and a cap with a note, not a failure, above 5,000 m² on a road under 12 m. Only the legal reading of the cited clauses stays provisional; if it changes, values in `regulations.ts` change and the structure below does not. All values live in `src/rules/regulations.ts`, each with its `SourceRef`; no other file holds a legal number.
+[ADR-0022](DECISIONS.md#adr-0022-office-as-the-second-building-type-provisional). The project owner confirmed how the office is modelled (SPEC S11, Q7, Q8): open space at 10% of the plot area, an office counted as "commerce", and a cap with a note, not a failure, above 5,000 m² on a road under 12 m. Only the legal reading of the cited clauses stays provisional; if it changes, values in `regulations.ts` change and the structure below does not. All values live in `src/rules/regulations.ts`, each with its `SourceRef`; no other file holds a legal number.
 
 ```ts
 // src/rules/regulations.ts (internal to the engine)
@@ -501,7 +500,8 @@ The fault switch for AC-88 is one of two new test-only hooks in the app (the oth
 - **Design A fill rule:** tests for the Office P1, large-plot and office narrow-road cases, and a property that Design A's total is never below the baseline rule's. Condominium large-plot expected values follow [ADR-0026](DECISIONS.md#adr-0026-design-a-fills-its-floor-area-limit-with-the-widest-plate-that-reaches-it); plot P1's do not change.
 - **Invariants (slow):** a seeded fuzz of random simple polygons, road choices and both building types checks that `evaluate` never throws, floors sum to the total, every floor lies inside its envelope step, every envelope footprint keeps its setback from every edge (AC-85), `F <= 8A`, Design A stays under 23 m and 10,000 m², and an office on a road under 12 m stays at or under 5,000 m².
 - **App and UI logic (Node):** `editorReducer` (load, suggest, replace, confirm), `appReducer` (type and step kept, AC-56, AC-57), `buildScene` per stage with the fixture and the recording renderer, `suggestRoadEdge` and `watchPlotClose` with fake road lines (AC-60 to AC-65), the share-link codec (round trip, every AC-80 failure, AC-79 length) and binding with a fake address bar and fake timers, `stageCaption` (including the height-plane explanation), `formatThaiArea`, the examples and `exampleSiteProblems` (a good site, a road through the plot, a building over it, a road edge facing no road, no road lines), camera framing (AC-89), basemap status logic (AC-87) and the pointer helper (AC-91).
-- **Structure:** `src/structure.test.ts` (see Test commands), plus the check that no stand-in code is left.
+- **App journeys (Node):** `src/app/app-wiring.test.ts`, `src/app/journey-wiring.test.ts` and `src/app/visible-rules.journey.test.ts` mount the store, scheduler, scene builder and share link together with the recording renderer and follow the SPEC journeys end to end; `src/app/test-helpers.ts` holds their shared setup. Smaller tests cover the theme tokens (`src/ui/theme.test.ts`), the road-width slider (`src/ui/road-slider.test.ts`), open space (`src/rules/open-space.test.ts`) and the map settings (`src/config.test.ts`).
+- **Structure:** `src/structure.test.ts` (see Test commands), plus the check that no `prototype-*` stand-in code is left.
 - **Build:** `src/build-worker.slow.test.ts` keeps the MapLibre worker fix honest.
 - **Browser:** `npm run check:browser` (see [Preview and screenshot](#preview-and-screenshot)) covers AC-01, AC-02, AC-26, the end-to-end path, and the second-release checks; panel DOM code is checked here rather than with a DOM test library. It needs Google Chrome on the machine, so it runs locally, not on Vercel.
 
@@ -515,21 +515,21 @@ src/
   config.ts                   map settings and attribution
   structure.test.ts           import rules for the module boundaries
   app/        store.ts  scheduler.ts  input.ts (toEvaluateInput)  scene.ts (buildScene)  camera.ts
-              road-suggestion.ts  share-link.ts  examples.ts                    (new)
+              road-suggestion.ts  share-link.ts  examples.ts  what-if.ts
   basemap/    basemap.ts
   editor/     editor-reducer.ts  bind-pointer.ts
   render/     scene-types.ts  deck-renderer.ts  recording-renderer.ts  colours.ts
   rules/      index.ts  types.ts  evaluate.ts  validate.ts  regulations.ts  zone.ts
-              envelope.ts  stages.ts (new)  designs.ts  checklist.ts  road-width.ts
+              envelope.ts  stages.ts  designs.ts  checklist.ts  road-width.ts
               fixture.ts  test-helpers.ts   (test-only: imported by tests, never by app code)
               geo/  local-plane.ts  kernel.ts  polygon-ops.ts  clipper2-ops.ts
               data/ zone-y10-7.geo.json   (traced from the official map, ADR-0002)
   ui/         panel.ts  dom.ts  format.ts  legend.ts  map-status.ts  verdict.ts
-              stepper.ts  summary.ts  rule-copy.ts
+              stepper.ts  summary.ts  rule-copy.ts  what-if-lines.ts
   style.css
 ```
 
-The layout above is the end state: `src/app/prototype-stages.ts`, `src/app/prototype-suggestion.ts` and `src/app/prototype-suggestion.test.ts` are gone (see [Stand-in code to delete](#stand-in-code-to-delete)). Example coordinates live only in `src/app/examples.ts`.
+Example coordinates live only in `src/app/examples.ts`.
 
 Tests sit next to the code they cover as `*.test.ts`; slow ones as `*.slow.test.ts`. New modules get their own test file (`stages.test.ts`, `road-suggestion.test.ts`, `share-link.test.ts`, `examples.test.ts`, `stepper.test.ts`). `regulations.ts` holds every number from SPEC section 2, including the office table, with its source, and is the only place those numbers appear.
 
@@ -549,7 +549,6 @@ No environment variables and no `.env.example`. Map style URL, start camera and 
 | Google Chrome (used by the browser check) | current stable | `chrome://version` in Chrome; no Playwright browser download is needed |
 | Impeccable (optional, design review) | any | not needed to build or test |
 
-The second release adds no tool.
 
 **Accounts and credentials**
 
@@ -557,40 +556,11 @@ The second release adds no tool.
 |---|---|---|---|---|---|
 | Vercel | none | first release, deploy only | vercel.com, GitHub sign-in | free Hobby plan | tests never deploy |
 
-OpenFreeMap needs no account or key; the browser check uses the live tiles and Node tests use none. The second release adds no account.
+OpenFreeMap needs no account or key; the browser check uses the live tiles and Node tests use none.
 
 **Local services**
 
 None.
-
-## Build order
-
-The first release was built rules engine first, then deck.gl rendering and plot drawing, then the panel, live dragging and the zone outline; the project owner accepted that working slice on 2026-12-04.
-
-Second release, in the reverse of the cut order ([ADR-0027](DECISIONS.md#adr-0027-cut-line-for-the-second-release)), so whatever is built last is what gets cut:
-
-1. Building type: engine (office table, targets, checklist line), app state, control, labels; the Design A fill rule of [ADR-0026](DECISIONS.md#adr-0026-design-a-fills-its-floor-area-limit-with-the-widest-plate-that-reaches-it).
-2. Break-proofing: engine tests for awkward plots, basemap tile errors, panel error state and the `failNextEvaluate` switch, camera framing, legend layout, pointer hint, performance test.
-3. Rule stepper: `stages.ts`, scene selection, stepper control and captions, the height-plane explanation.
-4. Road-edge suggestion: `roadLines`, `road-suggestion.ts`, editor events.
-5. Presentation extras: Thai units, example plots re-placed on real sites with `buildingOutlines` and the site check, share link.
-
-Each step that replaces stand-in code deletes it in the same change (next section).
-
-## Stand-in code to delete
-
-The repository holds stand-ins that show how the second-release features look. Each is replaced by the module named here and deleted, together with its tests and its call sites, in the same change that lands the replacement; none stays as dead code. The structural test fails while any `prototype-*` file or `// prototype:` comment remains.
-
-| Stand-in | Replaced by | Also changes |
-|---|---|---|
-| `src/app/prototype-stages.ts` (stages derived outside the engine with a flat approximation; the design's total stands in for the floor-area limit) | the engine's `Envelope.stages`, built in `src/rules/stages.ts` | `src/app/scene.ts` reads `result.regimes[shown].envelope.stages`; `src/app/store.ts`, `src/ui/stepper.ts` and `src/ui/panel.ts` import `EnvelopeStage` and `EnvelopeStageId` from `src/rules/index.ts` |
-| `src/app/prototype-suggestion.ts` and its test (marks the longest edge) | `src/app/road-suggestion.ts` with `Basemap.roadLines` | `main.ts` calls `watchPlotClose(store, basemap.roadLines)`, also under `?test` |
-| The local `BuildingType` in `src/app/store.ts` and the hard-coded `'condominium'` in `src/app/input.ts` | `BuildingType` from `src/rules/index.ts`; `toEvaluateInput` passes `state.buildingType` | none |
-| The "Office rules arrive in the build" note in `src/ui/panel.ts` and its `prototype-note` style | nothing: office results are real | `src/style.css` |
-| The "Copy link" handler in `main.ts` that copies the address as it is | `bindShareLink(...).flush()` from `src/app/share-link.ts`, then the clipboard and "Link copied" | none |
-| The three example rectangles in `src/app/examples.ts`, not matched to real lots or streets | examples on real sites that pass `exampleSiteProblems` (AC-93) | `examples.test.ts` |
-
-If a feature is cut ([ADR-0027](DECISIONS.md#adr-0027-cut-line-for-the-second-release)), its stand-in is deleted too, with its control, rather than shipped.
 
 ## Expensive to change
 
@@ -618,7 +588,7 @@ If a feature is cut ([ADR-0027](DECISIONS.md#adr-0027-cut-line-for-the-second-re
 - Designs come from one family (an evenly shrunk plate stacked inside the steps), so both read as boxy massing blocks; the project owner accepted this as the massing representation. Design B's total is the largest that family reaches; a tower pushed to the back of the plot could reach more on deep plots, and is not searched.
 - The envelope rounds the height plane down to whole 3 m floors, so it can sit up to 3 m below the exact plane.
 - Permeable area is an allocation, not a landscape design.
-- Office differs from the condominium only in the two researched rules; parking, the commercial rear walkway and taller office floors are not modelled, and the rail-station exception is a stated known gap ([ADR-0022](DECISIONS.md#adr-0022-office-as-the-second-building-type-provisional-owner-to-confirm)).
+- Office differs from the condominium only in the two researched rules; parking, the commercial rear walkway and taller office floors are not modelled, and the rail-station exception is a stated known gap ([ADR-0022](DECISIONS.md#adr-0022-office-as-the-second-building-type-provisional)).
 - Road lines from the tiles only suggest an edge; the width is always typed ([ADR-0005](DECISIONS.md#adr-0005-road-input-by-clicking-a-plot-edge-and-typing-its-width)). If the tile schema's layer or class names change, suggestions silently stop and the manual prompt remains.
 - No terrain (Bangkok is flat), no Overture buildings ([ADR-0014](DECISIONS.md#adr-0014-surrounding-buildings-from-openstreetmap-heights)).
 - No Web Worker unless the performance budget is missed.
