@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { evaluate } from '../rules';
-import type { CheckLine, EvaluateResult } from '../rules';
+import type { BuildingType, CheckLine, EvaluateResult } from '../rules';
 import { FIXTURE_INPUT, FIXTURE_RESULT } from '../rules/fixture';
+import { createPlane } from '../rules/geo/local-plane';
 import { buildSummary, summaryModel } from './summary';
 
 type Ok = Extract<EvaluateResult, { status: 'ok' }>;
@@ -15,10 +16,70 @@ function withFailingB(reason: string): Ok {
   return { ...ok, regimes: { ...ok.regimes, B: { ...ok.regimes.B, design } } };
 }
 
+/** A rectangular plot of the given size in metres whose south side is the road edge, evaluated by the engine. */
+function engineResult(widthM: number, depthM: number, roadWidthM: number, buildingType: BuildingType): Ok {
+  const plane = createPlane([100.5635, 13.7295]);
+  const [w, d] = [widthM / 2, depthM / 2];
+  const plot = [
+    { x: -w, y: -d },
+    { x: w, y: -d },
+    { x: w, y: d },
+    { x: -w, y: d },
+  ].map((p) => plane.toLngLat(p));
+  const result = evaluate({ plot, roads: [{ edgeIndex: 0, widthM: roadWidthM }], buildingType });
+  if (result.status !== 'ok') throw new Error(`expected an ok result, got ${result.status}`);
+  return result;
+}
+
 describe('summaryModel', () => {
   // AC-94: the allowed floor area is the floor area ratio rule's value for the plot (8 x the 2,000 m² of P1).
   it('AC-94 takes the allowed floor area from the floor area ratio rule', () => {
     expect(summaryModel(ok, 'condominium').allowedFloorAreaM2).toBe(16000);
+  });
+
+  // AC-94: the headline is the binding limit of the chosen type, with a reason line only when a cap binds.
+  it('AC-94 gives a condominium on P1 the floor area ratio limit and no reason line', () => {
+    const model = summaryModel(engineResult(40, 50, 12, 'condominium'), 'condominium');
+    expect(model.allowedFloorAreaM2).toBe(16000);
+    expect(model.limitReason).toBeNull();
+  });
+
+  it('AC-94 AC-95 gives an office on a road under 12 m the 5,000 m² cap, its reason, and shares against it', () => {
+    const result = engineResult(40, 50, 8, 'office');
+    const model = summaryModel(result, 'office');
+    expect(model.allowedFloorAreaM2).toBe(5000);
+    expect(model.limitReason).toBe(`Office on a road under 12${N}m: capped at 5,000${N}m²`);
+    const [a, b] = model.columns;
+    // Both designs sit at the cap, so each is at 100% of the limit and not at 31% of 16,000 m².
+    expect(a.floorAreaM2).toBeLessThanOrEqual(5000);
+    expect(a.percentOfLimit).toBe(Math.round((a.floorAreaM2 / 5000) * 100));
+    expect(b.percentOfLimit).toBe(100);
+    expect(b.floorAreaM2).toBeGreaterThan(4900);
+  });
+
+  it('AC-94 gives an office on a 12 m road the floor area ratio limit and no reason line', () => {
+    const model = summaryModel(engineResult(40, 50, 12, 'office'), 'office');
+    expect(model.allowedFloorAreaM2).toBe(16000);
+    expect(model.limitReason).toBeNull();
+  });
+
+  it('AC-94 keeps the floor area ratio as the limit when it is already below the office cap', () => {
+    // 20 m x 30 m is 600 m²: 8 x 600 = 4,800 m², under 5,000 m², although the road is narrow.
+    const model = summaryModel(engineResult(20, 30, 8, 'office'), 'office');
+    expect(model.allowedFloorAreaM2).toBe(4800);
+    expect(model.limitReason).toBeNull();
+  });
+
+  it('AC-94 names the cap from the designs notes when the result has no stages', () => {
+    const result = engineResult(40, 50, 8, 'office');
+    const noStages = {
+      ...result,
+      regimes: { A: { ...result.regimes.A, envelope: { ...result.regimes.A.envelope, stages: undefined } }, B: { ...result.regimes.B, envelope: { ...result.regimes.B.envelope, stages: undefined } } },
+    } as Ok;
+    expect(summaryModel(noStages, 'office').allowedFloorAreaM2).toBe(5000);
+    const wide = engineResult(40, 50, 12, 'office');
+    const wideNoStages = { ...wide, regimes: { A: { ...wide.regimes.A, envelope: { ...wide.regimes.A.envelope, stages: undefined } }, B: wide.regimes.B } } as Ok;
+    expect(summaryModel(wideNoStages, 'office').allowedFloorAreaM2).toBe(16000);
   });
 
   // AC-95: each design's share of the allowed floor area, as a rounded whole percent.
@@ -158,6 +219,16 @@ describe('buildSummary', () => {
     expect(result?.children[1].textContent).toBe('Pass');
     expect(result?.children[2].textContent).toBe('FailThe road is 7 m wide; a tower needs at least 10 m');
     expect(rowByName(build(ok), 'Result')?.children[2].textContent).toBe('Pass');
+  });
+
+  // AC-94: the muted reason line is part of the section only when a cap binds.
+  it('AC-94 shows the reason line under the headline only when a cap binds', () => {
+    const capped = buildSummary(engineResult(40, 50, 8, 'office'), 'office') as unknown as FakeNode;
+    const lines = capped.all('p').map((p) => p.textContent);
+    expect(lines[0]).toBe(`Up to 5,000${N}m² of floor area on this plot`);
+    expect(lines[1]).toBe(`Office on a road under 12${N}m: capped at 5,000${N}m²`);
+    const regular = buildSummary(engineResult(40, 50, 12, 'condominium'), 'condominium') as unknown as FakeNode;
+    expect(regular.all('p').map((p) => p.textContent)).toEqual([`Up to 16,000${N}m² of floor area on this plot`]);
   });
 
   // Invalid input: with no floor area ratio value there is no headline and no percentage, and the table still shows.

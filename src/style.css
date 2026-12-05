@@ -746,6 +746,14 @@ summary:focus-visible {
   color: var(--accent);
 }
 
+/* Names the cap that sets the headline figure; present only when a cap, not the floor area ratio, is the limit. */
+.summary-limit-reason {
+  max-width: 60ch;
+  margin-top: var(--space-1);
+  font-size: var(--text-sm);
+  color: var(--ink-soft);
+}
+
 .summary-table {
   width: 100%;
   table-layout: fixed;

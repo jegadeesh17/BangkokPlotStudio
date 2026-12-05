@@ -9,7 +9,7 @@ import { expectOk, plotFromMetres, rectangle, TEST_ORIGIN } from '../rules/test-
 import { RecordingRenderer } from '../render/recording-renderer';
 import type { Scene } from '../render/scene-types';
 import { formatArea } from '../ui/format';
-import { openSpaceNeeds, ruleCopy } from '../ui/rule-copy';
+import { floorAreaLimits, openSpaceNeeds, ruleCopy } from '../ui/rule-copy';
 import { summaryModel } from '../ui/summary';
 import { designVerdict } from '../ui/verdict';
 import { HEIGHT_PLANE_EXPLANATION, stageCaption } from '../ui/stepper';
@@ -654,7 +654,8 @@ describe('results summary, plain-language rules and road-edge confirmation', () 
     const result = expectOk(app.latest.result!);
     const model = summaryModel(result, buildingType);
     const allowed = model.allowedFloorAreaM2!;
-    // AC-94: the headline is 8 x the plot area, from the floor area ratio rule.
+    // AC-94: the Regular plot's road is 12 m, so neither type has a cap and the binding limit is 8 x the plot area, from the floor area ratio rule.
+    expect(model.limitReason).toBeNull();
     expect(Math.abs(allowed - 8 * result.plot.areaM2)).toBeLessThanOrEqual(1);
     const regimes = ['A', 'B'] as const;
     regimes.forEach((regime, i) => {
@@ -679,6 +680,34 @@ describe('results summary, plain-language rules and road-edge confirmation', () 
     expect(plain(ruleCopy(rule!, needs).sentence)).toBe(
       `Design A needs ${plain(formatArea(openSpace('A')))}, Design B needs ${plain(formatArea(openSpace('B')))} (the larger of ${percentOfPlot}% of the plot and 4% of the floor area).`,
     );
+  });
+
+  // AC-94, AC-95, AC-102: on the Narrow road example an office is capped at 5,000 m², and the summary and the stepper both say so.
+  it('AC-94 AC-95 AC-102 an office on the Narrow road example has the 5,000 m² cap as its headline, shares against it and a caption that names it', () => {
+    const example = findExample('narrow')!;
+    const app = mountApp();
+    app.act({ type: 'loadPlot', vertices: example.vertices, roads: example.roads }, { type: 'setBuildingType', buildingType: 'office' });
+    const result = expectOk(app.latest.result!);
+    expect(result.plot.areaM2 * 8).toBeGreaterThan(5000);
+    const model = summaryModel(result, 'office');
+    expect(model.allowedFloorAreaM2).toBe(5000);
+    expect(plain(model.limitReason!)).toBe('Office on a road under 12 m: capped at 5,000 m²');
+    model.columns.forEach((column, i) => {
+      const design = result.regimes[i === 0 ? 'A' : 'B'].design;
+      expect(design.totalFloorAreaM2).toBeLessThanOrEqual(5000);
+      expect(column.percentOfLimit).toBe(Math.round((design.totalFloorAreaM2 / 5000) * 100));
+    });
+    // AC-102: Design A's floor-area cap caption names the office cap, never the mid-rise limit.
+    const stage = result.regimes.A.envelope.stages!.find((s) => s.id === 'far-cap')!;
+    const caption = plain(stageCaption(stage, 'A', 'office', floorAreaLimits(result.rules)));
+    expect(caption).toContain('(an office on a road under 12 m may have at most 5,000 m²)');
+    expect(caption).not.toContain('mid-rise');
+
+    // Widening the road to 12 m lifts the cap: the headline is the ratio again, with no reason line.
+    app.act({ type: 'setRoadWidthText', edgeIndex: example.roads[0]!.edgeIndex, text: '12' });
+    const wide = summaryModel(expectOk(app.latest.result!), 'office');
+    expect(wide.allowedFloorAreaM2).toBeCloseTo(8 * result.plot.areaM2, 0);
+    expect(wide.limitReason).toBeNull();
   });
 
   // AC-104, AC-61, AC-94, AC-95, AC-98: clicking a suggested edge confirms it; typing its width then gives the summary and both designs.

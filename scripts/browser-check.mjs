@@ -20,6 +20,7 @@ const SHOT_DESIGN_B = join(SHOT_DIR, 'plot-studio-design-b.png');
 const SHOT_HEIGHT_PLANE = join(SHOT_DIR, 'plot-studio-height-plane.png');
 const SHOT_SETBACKS = join(SHOT_DIR, 'plot-studio-setbacks.png');
 const SHOT_SUMMARY = join(SHOT_DIR, 'plot-studio-summary.png');
+const SHOT_SUMMARY_OFFICE = join(SHOT_DIR, 'plot-studio-summary-office-narrow.png');
 const SHOT_TILE_NOTICE = join(SHOT_DIR, 'plot-studio-tile-notice.png');
 // Plot P1 is centred here, a spot inside the zone that has real buildings under it.
 const CENTRE = [100.5635, 13.7295];
@@ -656,11 +657,12 @@ async function checkResultsSummary(browser) {
   const first = await page.locator('#panel .results > :first-child').getAttribute('aria-labelledby');
   check(first === 'summary-heading', 'the summary is the first thing in the results, above the concept designs (AC-94)');
 
-  // AC-94: "Up to {8 x plot area} of floor area on this plot".
+  // AC-94: "Up to {binding limit} of floor area on this plot". A condominium has no cap, so the limit is 8 x the plot area and no reason line shows.
   const headline = (await page.locator('.summary-headline').innerText()).replace(/\s/g, ' ');
   const plotArea = toNumber((await page.locator('.facts dd').first().innerText()).split('\n')[0].replace(/m²/, ''));
   const allowed = toNumber(headline.replace(/^Up to /, '').replace(/ m².*$/, ''));
-  check(/^Up to [\d,]+ m² of floor area on this plot$/.test(headline) && Math.abs(allowed - 8 * plotArea) <= 8, `the headline reads "${headline}", 8 x the ${plotArea} m² plot (AC-94)`);
+  check(/^Up to [\d,]+ m² of floor area on this plot$/.test(headline) && Math.abs(allowed - 8 * plotArea) <= 8, `the headline reads "${headline}", the floor area ratio limit of 8 x the ${plotArea} m² plot (AC-94)`);
+  check((await page.locator('.summary-limit-reason').count()) === 0, 'a condominium on the Regular plot has no limit reason line (AC-94)');
 
   // AC-95: the table's columns, rows, and the share of the limit.
   const columns = await page.locator('.summary-table thead th').allInnerTexts();
@@ -721,6 +723,46 @@ async function checkResultsSummary(browser) {
   await loadExample('narrow');
   const narrow = await eventually(() => resultRow('Result').locator('td').allInnerTexts(), (t) => t.length === 2 && /^Fail/.test(t[1]), 5_000);
   check(/^Pass/.test(narrow[0]) && /^Fail/.test(narrow[1]) && /road is 7\s*m wide; a tower needs at least 10\s*m/i.test(narrow[1]), `on Narrow road the Design B column shows Fail with its reason (${JSON.stringify(narrow)}) (AC-95)`);
+
+  // AC-94, AC-95: an office on a road under 12 m is capped at 5,000 m²; the headline is that limit, a muted line says why, and shares are against it.
+  check(await page.locator('#panel input[name="building-type"][value="office"]').isChecked(), 'the Office type is still chosen on the Narrow road example');
+  const capHeadline = (await page.locator('.summary-headline').innerText()).replace(/\s/g, ' ');
+  const capReason = (await page.locator('.summary-limit-reason').innerText()).replace(/\s/g, ' ');
+  check(capHeadline === 'Up to 5,000 m² of floor area on this plot', `an office on the 7 m road reads "${capHeadline}", the cap and not 8 x the plot (AC-94)`);
+  check(capReason === 'Office on a road under 12 m: capped at 5,000 m²', `the reason line reads "${capReason}" (AC-94)`);
+  const capShares = await resultRow('Floor area').locator('.summary-share').allInnerTexts();
+  const capAreas = await resultRow('Floor area').locator('.summary-value').allInnerTexts();
+  check(capShares.length === 2 && capShares.every((t, i) => t === `${Math.round((toNumber(capAreas[i]) / 5000) * 100)}% of the limit`) && capShares[1].startsWith('100%'), `the shares are against 5,000 m² (${JSON.stringify(capShares)}) (AC-95)`);
+  const reasonColor = await page.locator('.summary-limit-reason').evaluate((el) => getComputedStyle(el).color);
+  const headlineColor = await page.locator('.summary-headline').evaluate((el) => getComputedStyle(el).color);
+  check(reasonColor !== headlineColor, 'the reason line is muted next to the headline (AC-94)');
+  const reasonBox = await page.locator('.summary-limit-reason').boundingBox();
+  const capRowBox = await resultRow('Floor area').boundingBox();
+  const capPanel = await page.locator('#panel').boundingBox();
+  check(inside(reasonBox, capPanel) && inside(capRowBox, capPanel), 'with the reason line shown, the headline reason and the Floor area row are still inside the visible panel (AC-96)');
+  await page.screenshot({ path: SHOT_SUMMARY_OFFICE });
+  console.log(`screenshot: ${SHOT_SUMMARY_OFFICE}`);
+
+  // AC-98: a Details disclosure the user opened stays open while a road width is typed, and the road box keeps focus.
+  const detailsOpen = () => page.locator('.rule .rule-details').evaluateAll((els) => els.map((el) => el.open));
+  await page.locator('.rule .rule-details summary').nth(2).click();
+  const openedOne = await detailsOpen();
+  check(openedOne[2] === true && openedOne.filter(Boolean).length === 1, 'opening the third rule Details opens only that one (AC-98)');
+  const roadBox = page.locator('.road-row input').first();
+  await roadBox.click();
+  await page.keyboard.press('Control+A');
+  await page.keyboard.type('9');
+  await eventually(() => resultRow('Result').locator('td').nth(1).innerText(), (t) => /road is 9\s*m wide/i.test(t), 5_000);
+  await page.keyboard.type('.5');
+  const rebuilt = await eventually(() => resultRow('Result').locator('td').nth(1).innerText(), (t) => /road is 9\.5\s*m wide/i.test(t), 5_000);
+  const openAfter = await detailsOpen();
+  const focusKept = await page.evaluate(() => document.activeElement?.matches('.road-row input') === true && document.activeElement.value === '9.5');
+  check(openAfter[2] === true && openAfter.filter(Boolean).length === 1, `the opened Details stays open after typing a road width (${JSON.stringify(openAfter)}; ${JSON.stringify(rebuilt)}) (AC-98)`);
+  check(focusKept, 'the road width box keeps focus while the results rebuild (AC-98)');
+  // A new plot starts with every Details closed again.
+  await loadExample('regular');
+  await eventually(detailsOpen, (o) => o.length > 0, 5_000);
+  check((await detailsOpen()).every((open) => !open), 'loading another example plot closes every Details (AC-98)');
   await page.context().close();
 }
 

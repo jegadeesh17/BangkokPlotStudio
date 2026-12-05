@@ -5,11 +5,11 @@ import type { ExamplePlot } from '../app/examples';
 import type { AppAction, AppState, Regime } from '../app/store';
 import type { Frame } from '../app/scheduler';
 import { MAX_VERTICES } from '../editor/editor-reducer';
-import type { BuildingType, CheckLine, Design, EnvelopeStageId, EvaluateResult, Issue, RuleLine } from '../rules';
+import type { BuildingType, CheckLine, Design, EnvelopeStageId, EvaluateResult, Issue, RuleId, RuleLine } from '../rules';
 import { drawingHintVisible, h } from './dom';
 import type { Child } from './dom';
 import { formatArea, formatLength, formatMetres, formatRequirement, formatThaiArea, formatValue, superscriptUnits } from './format';
-import { openSpaceNeeds, ruleCopy } from './rule-copy';
+import { floorAreaLimits, openSpaceNeeds, ruleCopy } from './rule-copy';
 import { STAGE_IDS, STAGE_LABELS, stageCaption } from './stepper';
 import { buildSummary } from './summary';
 import { designLabel, designVerdict, tooSmallMessage } from './verdict';
@@ -89,6 +89,8 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
   const linkAnnouncer = h('p', { class: 'sr-only', role: 'status' });
   const stepper = createStepper();
   const resultsEl = h('div', { class: 'results' });
+  // Rule Details the user has opened. The results are rebuilt on every road-width keystroke and corner drag; this keeps them open (AC-98).
+  const openRules = new Set<RuleId>();
 
   root.append(
     h(
@@ -111,6 +113,8 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
     const button = (event.target as Element).closest<HTMLElement>('[data-action]');
     if (!button || button.hasAttribute('disabled')) return;
     const action = button.dataset.action ?? '';
+    // A new plot, or none, starts with every Details closed again.
+    if (action === 'close' || action === 'cancel' || action === 'clear' || action === 'example') openRules.clear();
     if (action === 'close') dispatch({ type: 'closePlot' });
     else if (action === 'cancel') dispatch({ type: 'cancelDrawing' });
     else if (action === 'clear') dispatch({ type: 'clearPlot' });
@@ -122,6 +126,18 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
     } else if (action === 'copy-link') void copyLink(button);
     else if (action === 'remove-road') dispatch({ type: 'removeRoadEdge', index: Number(button.dataset.edge) });
   });
+  // "toggle" does not bubble, so it is caught on the way down. A rule's Details opening or closing is remembered by rule id.
+  root.addEventListener(
+    'toggle',
+    (event) => {
+      const details = event.target as Element;
+      const id = details.matches('details.rule-details') ? (details.getAttribute('data-rule') as RuleId | null) : null;
+      if (!id) return;
+      if ((details as HTMLDetailsElement).open) openRules.add(id);
+      else openRules.delete(id);
+    },
+    true,
+  );
   // Tabs: arrow keys move between them and select as they go; Home and End jump to the first and last.
   root.addEventListener('keydown', (event) => {
     const tab = (event.target as Element).closest<HTMLElement>('[role="tab"]');
@@ -301,7 +317,7 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
       designsView = section.view;
       children.push(section.el);
     }
-    children.push(rulesSection(result));
+    children.push(rulesSection(result, openRules));
     resultsEl.replaceChildren(...children);
     syncShown(state.shown);
   }
@@ -343,7 +359,7 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
 
   function syncStepper(state: AppState, result: EvaluateResult | null): void {
     const stage = result?.status === 'ok' ? result.regimes[state.shown].envelope.stages?.find((s) => s.id === state.step) : undefined;
-    stepper.update(state.step, stage ? stageCaption(stage, state.shown, state.buildingType) : '');
+    stepper.update(state.step, stage && result?.status === 'ok' ? stageCaption(stage, state.shown, state.buildingType, floorAreaLimits(result.rules)) : '');
   }
 
   // The link is the page address, written just before it is copied; the button says what happened and goes back after a moment.
@@ -476,7 +492,7 @@ function ruleValue(rule: RuleLine): HTMLElement {
 
 // Each rule reads as a title, the plot's value and one plain sentence; the engine's limit text and source sit in a closed
 // "Details" disclosure (AC-98). The open-space sentence names each design's own requirement when there is a result (AC-99).
-function rulesSection(result: Exclude<EvaluateResult, { status: 'invalid' }>): HTMLElement {
+function rulesSection(result: Exclude<EvaluateResult, { status: 'invalid' }>, openRules: ReadonlySet<RuleId>): HTMLElement {
   const needs = result.status === 'ok' ? openSpaceNeeds(result) : null;
   return h(
     'section',
@@ -494,7 +510,7 @@ function rulesSection(result: Exclude<EvaluateResult, { status: 'invalid' }>): H
           h('p', { class: 'rule-plain' }, copy.sentence),
           h(
             'details',
-            { class: 'rule-details' },
+            { class: 'rule-details', 'data-rule': rule.id, open: openRules.has(rule.id) },
             h('summary', {}, 'Details', h('span', { class: 'sr-only' }, ` for ${copy.title}`)),
             h('p', { class: 'rule-limit' }, superscriptUnits(rule.limit)),
             h('p', { class: 'rule-source' }, `${rule.source.document}, ${rule.source.clause}`),

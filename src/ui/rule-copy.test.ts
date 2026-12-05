@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { evaluate } from '../rules';
 import type { BuildingType, EvaluateResult, RuleId, RuleLine } from '../rules';
 import { FIXTURE_INPUT } from '../rules/fixture';
-import { openSpaceNeeds, ruleCopy } from './rule-copy';
+import { bindingLimit, floorAreaLimits, openSpaceNeeds, ruleCopy } from './rule-copy';
 
 type Ok = Extract<EvaluateResult, { status: 'ok' }>;
 const N = ' ';
@@ -121,5 +121,72 @@ describe('open-space row', () => {
       regimes: { ...CONDO.regimes, B: { ...CONDO.regimes.B, design: { ...CONDO.regimes.B.design, checklist: CONDO.regimes.B.design.checklist.filter((l) => l.ruleId !== 'open-space') } } },
     } as Ok;
     expect(openSpaceNeeds(noLine)).toBeNull();
+  });
+});
+
+describe('numbers in the rule sentences', () => {
+  // AC-98: the mid-rise row gives the floor-area condition as well as the height.
+  it('AC-98 names the 10,000 m² floor-area condition and the 23 m height in the mid-rise row', () => {
+    expect(ruleCopy(line(CONDO, 'mid-rise')).sentence).toBe(`Design A stays under 23${N}m tall and under 10,000${N}m² of floor area, and keeps clear of every plot boundary.`);
+  });
+
+  it('AC-98 drops the floor-area condition from the mid-rise row when the engine text has none', () => {
+    const bare: RuleLine = { ...line(CONDO, 'mid-rise'), limit: 'Height under 23 m' };
+    expect(ruleCopy(bare).sentence).toBe(`Design A stays under 23${N}m tall and keeps clear of every plot boundary.`);
+  });
+
+  // AC-98: the tower-access row gives the frontage and both road widths.
+  it('AC-98 names the frontage and the 10 m and 18 m road widths in the tower-access row', () => {
+    expect(ruleCopy(line(CONDO, 'tower-access')).sentence).toBe(
+      `Design B needs at least 12${N}m of plot side facing a road at least 10${N}m wide (18${N}m wide when its floor area is over 30,000${N}m²).`,
+    );
+  });
+
+  it('AC-98 names only the one road width in the tower-access row when the engine text has no wider road', () => {
+    const plain: RuleLine = { ...line(CONDO, 'tower-access'), limit: 'A plot side of at least 12 m on a road at least 10 m wide' };
+    expect(ruleCopy(plain).sentence).toBe(`Design B needs at least 12${N}m of plot side facing a road at least 10${N}m wide.`);
+  });
+
+  it('AC-98 falls back to wording without a road width when the tower-access text cannot be read', () => {
+    const odd: RuleLine = { ...line(CONDO, 'tower-access'), limit: 'Access by rule 33' };
+    expect(ruleCopy(odd).sentence).toBe(`Design B needs at least 12${N}m of plot side facing a road that is wide enough.`);
+  });
+
+  // AC-98: the office row gives the 5,000 m² condition and the 12 m road.
+  it('AC-98 names the 5,000 m² condition and the 12 m road in the office floor-area row', () => {
+    expect(ruleCopy(line(OFFICE, 'office-floor-area')).sentence).toBe(`An office with more than 5,000${N}m² of floor area needs a road at least 12${N}m wide.`);
+  });
+
+  it('AC-98 falls back to "a wider road" when the office text has no road width', () => {
+    const odd: RuleLine = { ...line(OFFICE, 'office-floor-area'), limit: 'See the station rule' };
+    expect(ruleCopy(odd).sentence).toBe(`An office with more than 5,000${N}m² of floor area needs a wider road.`);
+  });
+
+  // Every sentence stays a single sentence with no formula notation (checked for all rules in the first block, repeated here with the numbers in).
+  it('AC-98 keeps the sentences with numbers free of formula notation', () => {
+    for (const rule of [line(CONDO, 'mid-rise'), line(CONDO, 'tower-access'), line(OFFICE, 'office-floor-area')]) {
+      expect(ruleCopy(rule).sentence.slice(0, -1)).not.toMatch(/\.\s|[=×*]|\bm2\b/);
+    }
+  });
+});
+
+describe('floorAreaLimits and bindingLimit', () => {
+  // AC-94 AC-102: the limits are read from the engine's rule lines, not held in the UI.
+  it('AC-94 reads the ratio, the mid-rise ceiling and the office road cap from the rule lines', () => {
+    expect(floorAreaLimits(CONDO.rules)).toEqual({ farM2: 16000, midRiseM2: 10000, roadCap: null });
+    expect(floorAreaLimits(OFFICE.rules)).toEqual({ farM2: 16000, midRiseM2: 10000, roadCap: { m2: 5000, minRoadM: 12 } });
+  });
+
+  it('AC-94 yields nulls for rule lines it cannot read', () => {
+    expect(floorAreaLimits([])).toEqual({ farM2: null, midRiseM2: null, roadCap: null });
+  });
+
+  it('AC-102 tells which stated limit a design limit equals', () => {
+    const limits = { farM2: 16000, midRiseM2: 10000, roadCap: { m2: 5000, minRoadM: 12 } };
+    expect(bindingLimit(limits, 5000)).toBe('road-cap');
+    expect(bindingLimit(limits, 10000)).toBe('mid-rise');
+    expect(bindingLimit({ ...limits, farM2: 8000 }, 8000)).toBe('far');
+    expect(bindingLimit({ ...limits, farM2: 4800 }, 4800)).toBe('far'); // the ratio is below the cap
+    expect(bindingLimit(limits, 7777)).toBeNull();
   });
 });

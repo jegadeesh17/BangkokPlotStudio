@@ -1,8 +1,10 @@
-// "What you can build": the floor area the plot allows, and the two designs side by side in one table (AC-94, AC-95).
+// "What you can build": the floor area the plot allows (its binding limit), and the two designs side by side in one table (AC-94, AC-95).
 // The numbers and sentences come from `summaryModel`, which is plain data; `buildSummary` only turns that into elements.
 import type { BuildingType, Design, EvaluateResult } from '../rules';
 import { h } from './dom';
 import { formatArea, formatMetres, superscriptUnits } from './format';
+import { bindingLimit, floorAreaLimits } from './rule-copy';
+import type { FloorAreaLimits } from './rule-copy';
 import { designVerdict } from './verdict';
 
 type OkResult = Extract<EvaluateResult, { status: 'ok' }>;
@@ -23,8 +25,10 @@ export interface SummaryColumn {
 }
 
 export interface SummaryModel {
-  /** The allowed floor area from the floor area ratio rule; null when the rule has no value for this plot. */
+  /** The binding floor-area limit for the building type (see `plotFloorAreaLimit`); null when the engine gives no floor area ratio value for this plot. */
   allowedFloorAreaM2: number | null;
+  /** Why a cap rather than the floor area ratio sets the limit, for example "Office on a road under 12 m: capped at 5,000 m²"; null when the ratio binds. */
+  limitReason: string | null;
   columns: [SummaryColumn, SummaryColumn];
 }
 
@@ -51,11 +55,40 @@ function column(design: Design, buildable: boolean, buildingType: BuildingType, 
   };
 }
 
+const TYPE_LABELS: Record<BuildingType, string> = { condominium: 'Condominium', office: 'Office' };
+
+/** Whether the building type's road cap is what limits the floor area, read from the engine's own result. */
+function roadCapBinds(result: OkResult, limits: FloorAreaLimits): boolean {
+  if (!limits.roadCap) return false;
+  // Design A's "Floor-area cap" stage carries the smallest limit that applies to it, the road cap included when the road is too narrow.
+  const limitM2 = result.regimes.A.envelope.stages?.find((stage) => stage.id === 'far-cap')?.limitM2;
+  if (limitM2 !== undefined) return bindingLimit(limits, limitM2) === 'road-cap';
+  // Without stages, the designs' notes say when the road lowered their floor area to the cap ("Road width capped floor area at 5,000 m².").
+  const capped = `capped floor area at ${limits.roadCap.m2.toLocaleString('en-US')}`;
+  return [result.regimes.A.design, result.regimes.B.design].some((design) => design.notes.some((note) => note.includes(capped)));
+}
+
+/**
+ * The floor area the plot allows for the chosen building type (AC-94): the floor area ratio's 8 x plot area or, when
+ * stricter, the building type's cap (an office on a road under 12 m is capped at 5,000 m2). Both figures come from the
+ * engine's rule lines; whether the cap applies to this plot's roads comes from Design A's floor-area cap stage, since the
+ * result does not carry road widths. Design A's mid-rise ceiling is not part of it: it limits one design, not the plot.
+ */
+export function plotFloorAreaLimit(result: OkResult, buildingType: BuildingType): { m2: number | null; reason: string | null } {
+  const limits = floorAreaLimits(result.rules);
+  if (limits.roadCap && roadCapBinds(result, limits)) {
+    const road = limits.roadCap.minRoadM === null ? 'a narrow road' : `a road under ${formatMetres(limits.roadCap.minRoadM)}`;
+    return { m2: limits.roadCap.m2, reason: `${TYPE_LABELS[buildingType]} on ${road}: capped at ${formatArea(limits.roadCap.m2)}` };
+  }
+  return { m2: limits.farM2, reason: null };
+}
+
 export function summaryModel(result: OkResult, buildingType: BuildingType): SummaryModel {
-  const allowed = result.rules.find((rule) => rule.id === 'far')?.valueForPlot ?? null;
+  const { m2: allowed, reason } = plotFloorAreaLimit(result, buildingType);
   const { A, B } = result.regimes;
   return {
     allowedFloorAreaM2: allowed,
+    limitReason: reason,
     columns: [column(A.design, A.envelope.buildable, buildingType, allowed), column(B.design, B.envelope.buildable, buildingType, allowed)],
   };
 }
@@ -76,6 +109,7 @@ export function buildSummary(result: OkResult, buildingType: BuildingType): HTML
     { class: 'block summary', 'aria-labelledby': 'summary-heading' },
     h('h2', { id: 'summary-heading' }, 'What you can build'),
     model.allowedFloorAreaM2 !== null && h('p', { class: 'summary-headline' }, 'Up to ', h('strong', { class: 'num' }, formatArea(model.allowedFloorAreaM2)), ' of floor area on this plot'),
+    model.limitReason !== null && h('p', { class: 'summary-limit-reason' }, model.limitReason),
     h(
       'table',
       { class: 'summary-table' },
