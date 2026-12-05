@@ -49,7 +49,7 @@ The components, data flow and test strategy are in [docs/ARCHITECTURE.md](docs/A
 - [We model the 2013 Comprehensive Plan](docs/DECISIONS.md#adr-0001-model-the-2013-comprehensive-plan-not-the-2026-draft), not the 2026 draft still under consultation.
 - [The zone outline is traced from the official land-use map](docs/DECISIONS.md#adr-0002-one-zone-sukhumvit-soi-16-24-with-a-boundary-traced-from-the-official-map): georeferenced from its printed grid and aligned to OpenStreetMap roads, so it is approximate.
 - [The FAR bonus (up to +20%) is excluded](docs/DECISIONS.md#adr-0003-exclude-the-far-bonus), so results show the base limit.
-- [Office is the second building type](docs/DECISIONS.md#adr-0022-office-as-the-second-building-type-provisional-owner-to-confirm), after condominium; its legal reading is marked provisional.
+- [Office is the second building type](docs/DECISIONS.md#adr-0022-office-as-the-second-building-type-provisional), after condominium; its legal reading is marked provisional.
 - [The two designs follow the two legal regimes](docs/DECISIONS.md#adr-0006-two-designs-follow-the-two-legal-regimes).
 - [Open space counts at ground level only](docs/DECISIONS.md#adr-0007-open-space-counts-at-ground-level-only); podiums and decks above 1.20 m do not count.
 - [Any floor under 400 m² is dropped](docs/DECISIONS.md#adr-0021-minimum-floor-plate-of-400-m-for-the-tower), so the upper floors do not taper to slivers.
