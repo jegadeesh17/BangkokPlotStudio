@@ -1,6 +1,6 @@
 # Specification
 
-What the tool does, for whom, and the acceptance criteria that define "done" for the first release (M1), the second release, "Live rules and break-proofing" (M2), and the third release, presentation polish, with later work listed briefly.
+What the tool does, for whom, and the acceptance criteria that define "done" for the first release, the second release ("Live rules and break-proofing") and the third release (presentation polish), with later work listed briefly.
 
 Last updated: 2026-12-05. Decisions behind the calls made here are recorded in [DECISIONS.md](DECISIONS.md).
 
@@ -253,14 +253,14 @@ The third release is presentation polish: the rules, envelope, designs and share
 
 ### Results summary (J4)
 
-- AC-94 Given a valid plot with a road edge and width, When results are shown, Then they begin with a "What you can build" section above the design results, whose headline reads "Up to {allowed floor area} of floor area on this plot", where the allowed floor area is 8 × plot area from the floor area ratio rule (P1 reads "Up to 16,000 m² of floor area on this plot").
-- AC-95 Given computed results, When the "What you can build" section is shown, Then a table with columns "Design A" and "Design B" has rows Floor area (with that design's share of the allowed floor area as a whole percent, rounded), Floors, Height, Footprint and Result, where Result reads "Pass", or "Fail" followed by the reason the design fails (the "Narrow road" example shows Fail with the access reason for Design B).
+- AC-94 Given a valid plot with a road edge and width, When results are shown, Then they begin with a "What you can build" section above the design results, whose headline reads "Up to {allowed floor area} of floor area on this plot", where the allowed floor area is the strictest floor-area limit that applies to the plot for the chosen building type: 8 × plot area from the floor area ratio rule or, when stricter, the building type's cap (an office whose widest road is under 12 m is capped at 5,000 m²); when the cap is the binding limit, a muted line under the headline names why, for example "Office on a road under 12 m: capped at 5,000 m²" (Condominium on P1, the "Regular plot" example, reads "Up to 16,000 m² of floor area on this plot" with no reason line; Office on P1 with a widest road under 12 m reads "Up to 5,000 m² of floor area on this plot" with that reason line).
+- AC-95 Given computed results, When the "What you can build" section is shown, Then a table with columns "Design A" and "Design B" has rows Floor area (with that design's share of the allowed floor area from AC-94, the same binding limit the headline states, as a whole percent, rounded, so an office design at 5,000 m² on a road under 12 m shows 100%, not 31%), Floors, Height, Footprint and Result, where Result reads "Pass", or "Fail" followed by the reason the design fails (the "Narrow road" example shows Fail with the access reason for Design B).
 - AC-96 Given a 1440 × 900 desktop window, When the "Regular plot" example is loaded, Then the "What you can build" heading and the Floor area row are inside the visible area of the panel without scrolling.
 - AC-97 Given computed results, When the plot, a road width or the building type changes, Then the summary headline and table update without a reload, and typing in a road-width box keeps keyboard focus in that box.
 
 ### Plain-language rules (J4)
 
-- AC-98 Given computed results, When the rules panel is shown, Then each rule row shows a short title, the value for this plot and one plain-language sentence, and the legal limit text and source document sit inside a "Details" disclosure that is closed by default.
+- AC-98 Given computed results, When the rules panel is shown, Then each rule row shows a short title, the value for this plot and one plain-language sentence, and the legal limit text and source document sit inside a "Details" disclosure that is closed by default; a Details disclosure the user has opened stays open while the user types a road width or drags a plot corner.
 - AC-99 Given computed results, When the open-space rule row is shown, Then it states each design's own required open space, "Design A needs {a} m², Design B needs {b} m²", taken from that design's open-space checklist line, and the rule "the larger of {p}% of the plot and 4% of the floor area", with p = 30 for Condominium and 10 for Office.
 
 ### Finish (J4, J5)
@@ -273,8 +273,8 @@ The third release is presentation polish: the rules, envelope, designs and share
 ### Interaction (J3, J5, J11)
 
 - AC-104 Given a road edge labelled "suggested" (AC-60), When the user clicks it, Then the "suggested" label disappears, the edge stays a road edge, and its road-width box stays empty for the user to fill; Given a confirmed road edge, When the user clicks it, Then it is removed as before.
-- AC-105 Given computed results, When a road-width change moves the tallest design's height by 3 m or more, Then the camera reframes the plot 0.8 s after the last road-width change; a change under 3 m does not reframe, and dragging a plot vertex never triggers a reframe.
-- AC-106 Given the map has finished its first load, When 5 or more tile requests fail within 10 s, Then the non-blocking notice "Some map tiles failed to load. Check your connection." is shown and the map stays interactive, and the notice is hidden at the next moment the map is idle with no new failures; a single failure shows no notice (as AC-87).
+- AC-105 Given computed results, When a road-width change leaves the tallest design's height 3 m or more away from its height at the last camera framing (closing the plot, loading an example, opening a shared link, "Recentre on plot", or a previous reframe), Then the camera reframes the plot 0.8 s after the last road-width change; a road-width change that leaves the height under 3 m from that framed height does not reframe, and dragging a plot vertex never triggers a reframe by itself (but a later road-width change after a drag that moved the height by 3 m or more does reframe).
+- AC-106 Given the map has finished its first load, When 5 or more tile requests fail within 10 s, Then the non-blocking notice "Some map tiles failed to load. Check your connection." is shown and the map stays interactive, and the notice is hidden at the next moment the map is idle with no new failures; because failed tiles are not retried automatically, that moment comes after the map redraws (for example after a pan or zoom), so the notice can stay visible until the user moves the map; a single failure shows no notice (as AC-87).
 
 ## 5. Assumptions and simplifications
 
