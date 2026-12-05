@@ -357,10 +357,28 @@ async function checkPanelStates(browser) {
   await page.waitForSelector('.rule', { timeout: 10_000 });
   const rules = page.locator('.rule');
   const ruleCount = await rules.count();
-  const limits = await page.locator('.rule-limit').allInnerTexts();
-  const sources = await page.locator('.rule-source').allInnerTexts();
+  // The limit and source sit inside closed <details>, where innerText is empty, so they are read with textContent.
+  const limits = await page.locator('.rule-limit').evaluateAll((els) => els.map((el) => el.textContent));
+  const sources = await page.locator('.rule-source').evaluateAll((els) => els.map((el) => el.textContent));
   check(ruleCount >= 8 && limits.length === ruleCount && sources.length === ruleCount && [...limits, ...sources].every((t) => t.trim().length > 0),
-    `each of ${ruleCount} rules shows a limit and a source (AC-21)`);
+    `each of ${ruleCount} rules has a limit and a source (AC-21)`);
+
+  // AC-98: each row has a title, a value and a plain sentence; the legal text is behind a "Details" disclosure that starts closed.
+  const detailsState = await page.locator('.rule .rule-details').evaluateAll((els) => els.map((el) => ({ open: el.open, summary: el.querySelector('summary')?.textContent ?? '', inRow: el.closest('.rule') !== null })));
+  const plains = await page.locator('.rule .rule-plain').evaluateAll((els) => els.map((el) => el.textContent));
+  check(detailsState.length === ruleCount && detailsState.every((d) => d.inRow && !d.open && d.summary.startsWith('Details')), `each of ${ruleCount} rules has a closed "Details" disclosure (AC-98)`);
+  check(plains.length === ruleCount && plains.every((t) => /^[A-Z].*\.$/.test(t.trim())), `each of ${ruleCount} rules has a plain sentence (AC-98)`);
+  // Opening one disclosure shows the legal limit and the source document; the keyboard (Enter on the summary) does the same as a click.
+  const firstSummary = page.locator('.rule .rule-details summary').first();
+  await firstSummary.focus();
+  await page.keyboard.press('Enter');
+  check(await page.locator('.rule .rule-details').first().evaluate((el) => el.open && el.querySelector('.rule-limit').getBoundingClientRect().height > 0), 'Enter on a Details summary opens the limit text and source (AC-98)');
+  check((await firstSummary.boundingBox()).height >= 44, 'a Details summary is at least 44 px tall (AC-98)');
+  await page.keyboard.press('Enter');
+
+  // AC-99: the open-space row names each design's own requirement and the rule it comes from.
+  const openSpace = await page.locator('.rule:has(.rule-name:text-is("Open space (at full floor area)")) .rule-plain').textContent();
+  check(/^Design A needs [\d,]+\s?m², Design B needs [\d,]+\s?m² \(the larger of 30% of the plot and 4% of the floor area\)\.$/.test(openSpace.replace(/ /g, ' ')), `the open-space row names both designs ("${openSpace.replace(/ /g, ' ')}") (AC-99)`);
   const checkCount = await count('.check');
   const badges = await page.locator('.check .badge').allInnerTexts();
   const values = await page.locator('.check-values').allInnerTexts();
@@ -698,7 +716,8 @@ async function checkBuildingTypeAndThaiUnits(browser) {
   check(/^2,00\d m²/.test(condo.plotArea) && condo.plotArea.includes('1 rai 1 ngan 0 sq wah'), `P1 shows "${condo.plotArea}" (AC-66)`);
 
   // AC-41 and AC-44: Office with a mouse click changes the totals, and Condominium restores them; the plot and road do not change.
-  const rulesText = async () => flat(await page.locator('.rules').innerText());
+  // The rules' legal text is inside closed <details>, so read textContent, not the rendered text.
+  const rulesText = async () => flat(await page.locator('.rules').evaluate((el) => el.textContent));
   check((await rulesText()).includes('max(30% of plot, 4% of floor area)'), 'Condominium shows the 30% open-space rule (AC-41)');
   await page.click('#panel label.choice:has(input[value="office"])');
   await page.waitForFunction(() => document.querySelector('#panel .rules')?.textContent.includes('max(10% of plot, 4% of floor area)'), null, { timeout: 10_000 });

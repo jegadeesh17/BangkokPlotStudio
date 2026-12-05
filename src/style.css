@@ -669,6 +669,47 @@ summary:focus-visible {
   text-align: right;
 }
 
+/* The plain sentence under a rule's title; the legal text sits in the closed Details below it. */
+.rule-plain {
+  max-width: 60ch;
+}
+
+.rule-details summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 2.75rem;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--accent);
+  cursor: pointer;
+}
+
+/* The disclosure triangle: display: flex removes the browser's own marker, so draw one that turns when the rule opens. */
+.rule-details summary::before {
+  content: '';
+  flex: none;
+  width: 0.4rem;
+  height: 0.4rem;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform var(--duration) var(--ease-out);
+}
+
+.rule-details[open] summary::before {
+  transform: rotate(45deg);
+}
+
+.rule-details > p {
+  max-width: 60ch;
+  padding-left: calc(0.4rem + var(--space-2));
+}
+
+.rule-details > p:last-child {
+  padding-bottom: var(--space-2);
+}
+
 .rule-limit,
 .rule-source,
 .check-values,
@@ -1063,7 +1104,8 @@ summary:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   .btn,
   .seg,
-  .choice-face {
+  .choice-face,
+  .rule-details summary::before {
     transition: none;
   }
 }

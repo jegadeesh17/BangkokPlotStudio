@@ -9,6 +9,7 @@ import type { BuildingType, CheckLine, Design, EnvelopeStageId, EvaluateResult, 
 import { drawingHintVisible, h } from './dom';
 import type { Child } from './dom';
 import { formatArea, formatLength, formatMetres, formatRequirement, formatThaiArea, formatValue, superscriptUnits } from './format';
+import { openSpaceNeeds, ruleCopy } from './rule-copy';
 import { STAGE_IDS, STAGE_LABELS, stageCaption } from './stepper';
 import { buildSummary } from './summary';
 import { designLabel, designVerdict, tooSmallMessage } from './verdict';
@@ -300,7 +301,7 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
       designsView = section.view;
       children.push(section.el);
     }
-    children.push(rulesSection(result.rules));
+    children.push(rulesSection(result));
     resultsEl.replaceChildren(...children);
     syncShown(state.shown);
   }
@@ -473,7 +474,10 @@ function ruleValue(rule: RuleLine): HTMLElement {
   return h('strong', { class: 'num' }, formatValue(rule.valueForPlot, rule.unit));
 }
 
-function rulesSection(rules: readonly RuleLine[]): HTMLElement {
+// Each rule reads as a title, the plot's value and one plain sentence; the engine's limit text and source sit in a closed
+// "Details" disclosure (AC-98). The open-space sentence names each design's own requirement when there is a result (AC-99).
+function rulesSection(result: Exclude<EvaluateResult, { status: 'invalid' }>): HTMLElement {
+  const needs = result.status === 'ok' ? openSpaceNeeds(result) : null;
   return h(
     'section',
     { class: 'block rules', 'aria-labelledby': 'rules-heading' },
@@ -481,15 +485,22 @@ function rulesSection(rules: readonly RuleLine[]): HTMLElement {
     h(
       'ul',
       { class: 'rule-list' },
-      ...rules.map((rule) =>
-        h(
+      ...result.rules.map((rule) => {
+        const copy = ruleCopy(rule, needs);
+        return h(
           'li',
           { class: 'rule' },
-          h('div', { class: 'rule-head' }, h('span', { class: 'rule-name' }, rule.label), ruleValue(rule)),
-          h('p', { class: 'rule-limit' }, superscriptUnits(rule.limit)),
-          h('p', { class: 'rule-source' }, `${rule.source.document}, ${rule.source.clause}`),
-        ),
-      ),
+          h('div', { class: 'rule-head' }, h('span', { class: 'rule-name' }, copy.title), ruleValue(rule)),
+          h('p', { class: 'rule-plain' }, copy.sentence),
+          h(
+            'details',
+            { class: 'rule-details' },
+            h('summary', {}, 'Details', h('span', { class: 'sr-only' }, ` for ${copy.title}`)),
+            h('p', { class: 'rule-limit' }, superscriptUnits(rule.limit)),
+            h('p', { class: 'rule-source' }, `${rule.source.document}, ${rule.source.clause}`),
+          ),
+        );
+      }),
     ),
   );
 }
