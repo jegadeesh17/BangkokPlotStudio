@@ -44,13 +44,3 @@ export interface SceneRenderer {
   pick(x: number, y: number): PickTarget | null;
   destroy(): void;
 }
-
-export const EMPTY_SCENE: Scene = {
-  zone: [],
-  plot: null,
-  handles: [],
-  edges: [],
-  setbackOutline: null,
-  envelope: [],
-  design: null,
-};

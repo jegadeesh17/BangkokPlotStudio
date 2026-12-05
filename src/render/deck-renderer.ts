@@ -7,11 +7,6 @@ import type { EnvelopeBlock, Floor, LngLat, MultiPolygon, Ring } from '../rules'
 import { COLOURS, LABEL_FONT, OPEN_SPACE, type Rgba } from './colours';
 import type { PickTarget, Scene, SceneEdge, ScenePreview, SceneRenderer } from './scene-types';
 
-export interface DeckRendererOptions {
-  /** Pass false to fall back to a separate canvas above the map (no occlusion by map buildings). */
-  interleaved?: boolean;
-}
-
 interface Extrusion {
   polygon: Position[][];
   baseM: number;
@@ -104,10 +99,10 @@ export class DeckSceneRenderer implements SceneRenderer {
   private ready: boolean;
   private latest: Scene | null = null;
 
-  constructor(map: MaplibreMap, options: DeckRendererOptions = {}) {
+  constructor(map: MaplibreMap) {
     this.map = map;
     ensureTransformShim(map);
-    this.overlay = new MapboxOverlay({ interleaved: options.interleaved ?? true, layers: [] });
+    this.overlay = new MapboxOverlay({ interleaved: true, layers: [] });
     map.addControl(this.overlay as unknown as IControl);
     this.ready = map.loaded();
     if (!this.ready) {
