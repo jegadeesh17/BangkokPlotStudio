@@ -155,7 +155,8 @@ async function keepSuggestedEdges(page) {
 }
 
 // `fragment` is the part of the address after the query, for opening a shared link ('' or '#v=1&...').
-async function openApp(browser, viewport, fragment = '') {
+// `waitForMap: false` returns as soon as the app is up, for a check that must act while the first camera move is still running.
+async function openApp(browser, viewport, fragment = '', { waitForMap = true } = {}) {
   const context = await browser.newContext({ viewport });
   await context.route(/^https:\/\/tiles\.openfreemap\.org\//, serveFromNode);
   const page = await context.newPage();
@@ -175,6 +176,7 @@ async function openApp(browser, viewport, fragment = '') {
   await keepSuggestedEdges(page);
   // The live tile server is occasionally slow to answer; one reload is allowed before giving up.
   const mapLoaded = () => page.waitForFunction(() => window.__plotStudio.map.loaded(), null, { timeout: LOAD_TIMEOUT_MS, polling: 500 });
+  if (!waitForMap) return page;
   try {
     await mapLoaded();
   } catch {
@@ -693,6 +695,28 @@ async function checkResultsSummary(browser) {
   const after = await eventually(() => resultRow('Floor area').innerText(), (t) => t !== before, 5_000);
   check(after !== before && (await page.locator('.summary-headline').count()) === 1, 'changing the building type updates the summary table in place (AC-97)');
 
+  // AC-100: switching the design keeps each tab's short label, and the card under it keeps the full design name.
+  const TAB_TEXT = { A: 'A · Mid-rise slab', B: 'B · Tower' };
+  const tabsAndCard = (regime) =>
+    page.evaluate(
+      (r) => ({
+        tabs: [...document.querySelectorAll('[role="tab"]')].map((t) => t.textContent),
+        selected: document.querySelector('[role="tab"][aria-selected="true"]')?.textContent ?? '',
+        heading: document.querySelector(`#design-panel-${r} h3`)?.textContent ?? '',
+        shown: document.querySelector(`#design-panel-${r}`)?.hidden === false,
+      }),
+      regime,
+    );
+  for (const regime of ['A', 'B']) {
+    await page.click(`[data-action="show-${regime}"]`);
+    const state = await eventually(() => tabsAndCard(regime), (s) => s.shown && s.selected === TAB_TEXT[regime], 5_000);
+    check(
+      JSON.stringify(state.tabs) === JSON.stringify(['A · Mid-rise slab', 'B · Tower']) && state.selected === TAB_TEXT[regime],
+      `showing Design ${regime} keeps the tab labels ${JSON.stringify(state.tabs)} and selects "${state.selected}" (AC-100)`,
+    );
+    check(new RegExp(`^Design ${regime}: `).test(state.heading), `the card shown for Design ${regime} is headed "${state.heading}", the full design name (AC-100)`);
+  }
+
   // AC-95: "Narrow road" (a 7 m road) shows Fail with the access reason for Design B, and Design A still passes.
   await loadExample('narrow');
   const narrow = await eventually(() => resultRow('Result').locator('td').allInnerTexts(), (t) => t.length === 2 && /^Fail/.test(t[1]), 5_000);
@@ -1023,6 +1047,10 @@ async function checkTileFailureNotice(browser) {
   const notice = page.locator('.map-status.warning');
   check(!(await notice.isVisible()), 'no tile notice after a clean first load (AC-106)');
 
+  // The results are drawn before the tiles start to fail, so the notice has a panel beside it to leave alone (AC-106).
+  await page.locator('[data-example="regular"]').click();
+  await page.waitForSelector('.summary', { state: 'attached', timeout: 10_000 });
+
   let armed = false;
   const abortedUrls = new Set();
   expectConsoleError((_text, url) => abortedUrls.has(url));
@@ -1063,6 +1091,15 @@ async function checkTileFailureNotice(browser) {
   check(await notice.isVisible(), 'the notice is still shown at 390 x 844 (AC-106)');
   check(phoneNotice !== null && phoneControls !== null && !intersects(phoneNotice, phoneControls) && phoneNotice.x >= 0 && phoneNotice.x + phoneNotice.width <= 390, 'the notice stays inside the screen and clear of the map controls at 390 x 844 (AC-106)');
   await page.setViewportSize({ width: 1440, height: 900 });
+
+  // The notice is not in the panel's way: a road width typed while it is up is applied, and the results are still drawn.
+  // Clicking the box fails if the notice covers it, so this also checks that the notice does not block the panel (AC-106).
+  await page.locator('.road-row input').first().click({ timeout: 5_000 });
+  await page.keyboard.press('Control+A');
+  await page.keyboard.type('30');
+  const applied = await eventually(() => page.evaluate(() => window.__plotStudio.roads().some((r) => r.widthM === 30)), Boolean, 10_000);
+  check(applied, 'a road width typed while the tile notice is up is applied (AC-106)');
+  check((await page.locator('.summary-table').count()) === 1 && (await page.locator('.design').count()) === 2, 'the summary and both design cards are still drawn after the width change (AC-106)');
 
   // Recovery: tiles load again, and the next idle with no new failure hides the notice.
   armed = false;
@@ -1275,6 +1312,48 @@ async function checkReframeAfterWidthChange(browser) {
     'dragging a plot corner does not move the camera (AC-105)',
   );
   await page.context().close();
+}
+
+// AC-105: the camera reframes only when a road width changes. Loading an example over a drawn plot, or opening a shared link, must
+// not schedule a reframe. The check pans the map as soon as the load starts moving it, so any reframe that the load wrongly
+// scheduled would fire, 0.8 s later, after the pan and put the camera back on the plot.
+async function checkNoReframeOnLoad(browser) {
+  const VIEWPORT = { width: 1440, height: 900 };
+  const panAfterLoad = async (page, { waitUntilMoving }) => {
+    if (waitUntilMoving) await page.waitForFunction(() => window.__plotStudio.map.isMoving(), null, { timeout: 10_000 });
+    await page.evaluate(() => {
+      const map = window.__plotStudio.map;
+      const c = map.getCenter();
+      map.jumpTo({ center: [c.lng + 0.004, c.lat] });
+    });
+    const panned = await camera(page);
+    await page.waitForTimeout(1500);
+    const later = await camera(page);
+    return { panned, later };
+  };
+
+  const page = await openApp(browser, VIEWPORT);
+  await page.locator('[data-example="regular"]').click();
+  await page.waitForSelector('.design', { state: 'attached', timeout: 10_000 });
+  await cameraSettled(page);
+  await page.locator('[data-example="narrow"]').click();
+  await page.waitForFunction(() => window.__plotStudio.roads().some((r) => r.widthM === 7), null, { timeout: 10_000 });
+  const example = await panAfterLoad(page, { waitUntilMoving: true });
+  check(
+    Math.abs(example.later.lng - example.panned.lng) < 1e-7 && Math.abs(example.later.lat - example.panned.lat) < 1e-7,
+    `loading the Narrow road example over a drawn plot does not reframe: the pan made as it loads is kept (AC-105)`,
+  );
+  await page.context().close();
+
+  // The link's own camera move starts as soon as the plot is drawn, so the page is not waited on for its tiles first.
+  const linked = await openApp(browser, VIEWPORT, linkFragment(P1, 'office', '0:12'), { waitForMap: false });
+  await linked.waitForSelector('.design', { state: 'attached', timeout: 10_000 });
+  const opened = await panAfterLoad(linked, { waitUntilMoving: false });
+  check(
+    Math.abs(opened.later.lng - opened.panned.lng) < 1e-7 && Math.abs(opened.later.lat - opened.panned.lat) < 1e-7,
+    'opening a shared link does not reframe: the pan made as it loads is kept (AC-105)',
+  );
+  await linked.context().close();
 }
 
 // AC-90: at 360 x 640 and 390 x 844 the legend never overlaps the map credits box: closed, open, and with the credits opened too.
@@ -1904,6 +1983,7 @@ async function main() {
     await checkEngineErrorRecovery(browser);
     await checkTallTowerFraming(browser);
     await checkReframeAfterWidthChange(browser);
+    await checkNoReframeOnLoad(browser);
     await checkLegendClearOfCredits(browser);
     await checkPageContainedAndPanelLayout(browser);
 
