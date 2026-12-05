@@ -20,6 +20,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Camera that opens on the zone, frames the plot once it is drawn, and a "Recentre on plot" control.
 - Collapsible legend and larger touch targets on phones.
 - README, deployment guide and automated browser checks.
+- Building type switch (Condominium / Office); rules, envelope, designs and checklists update live. Office open space is 10% of the plot, and office floor area on a road under 12 m is capped at 5,000 m² with a note (ADR-0022, provisional).
+- Rule stepper: step through plot, building line, setbacks, height plane and floor-area cap to see how much each rule removes from the allowed envelope.
+- Road-edge suggestion from the map's road lines after a plot is drawn; the road width is still typed.
+- Areas shown in rai, ngan and square wah next to m².
+- Three one-click example plots on real land beside named streets (regular, corner, narrow road).
+- Shareable link that stores the plot, road edges, widths and building type in the page address.
+- Fuzz, awkward-plot and performance tests for both building types.
+
+### Changed
+
+- Design A sizes its floor plate so the maximum floors land just under 10,000 m², instead of a single storey on large plots (ADR-0026).
+- Camera framing keeps the top of the tall tower in view; the phone legend clears the map credits.
+- "Drawing needs a mouse" shows only on devices without a fine pointer.
+- Control borders have higher contrast.
 
 ### Fixed
 
@@ -29,3 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The road-width box keeps focus while typing.
 - A failure in the rules engine shows an error state instead of stale results.
 - A click after dragging a corner is no longer swallowed when the drag ended outside the map.
+- Setbacks no longer drift by millimetres on very long, thin plots.
+- One failed map tile after load no longer replaces the app with a full-screen error.
+- Road rows stay editable while the rules engine shows an error, and a failing input is not recomputed again and again.
+- Opening a shared link no longer adds a suggested road edge the link did not have; a damaged link shows a clear message.
+- The page can no longer be scrolled past the panel into a blank area.
