@@ -3,7 +3,7 @@ import type { Map as MaplibreMap } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import './style.css';
-import { frameTarget } from './app/camera';
+import { createReframeDebounce, frameTarget } from './app/camera';
 import { exampleSiteProblems, findExample } from './app/examples';
 import { paddedBounds, watchPlotClose } from './app/road-suggestion';
 import { createScheduler } from './app/scheduler';
@@ -54,14 +54,31 @@ const store = createStore();
 // Ease the camera to the plot, tilted to 55 degrees and far enough out to show its tallest design. The bearing stays as the user left it.
 const CAMERA_EASE_MS = 900;
 let latestFrame: Frame | null = null;
+/** Height of the tallest design in a frame, or null while there is no result to show. */
+function tallestOf(frame: Frame): number | null {
+  const result = frame.result;
+  return result?.status === 'ok' ? Math.max(result.regimes.A.design.heightM, result.regimes.B.design.heightM) : null;
+}
 function frameCameraOnPlot(frame: Frame): void {
   const { vertices } = frame.state.editor;
   if (vertices.length < 3) return;
-  const result = frame.result;
-  const tallestM = result?.status === 'ok' ? Math.max(result.regimes.A.design.heightM, result.regimes.B.design.heightM) : 0;
+  const tallestM = tallestOf(frame) ?? 0;
+  reframeDebounce.framed(tallestM);
   const container = basemap.map.getContainer();
   const target = frameTarget(vertices, tallestM, { width: container.clientWidth, height: container.clientHeight });
   basemap.map.easeTo({ center: [target.center[0], target.center[1]], zoom: target.zoom, pitch: target.pitch, offset: [0, target.offsetY], duration: CAMERA_EASE_MS });
+}
+
+// A road-width change that moves the tallest design by 3 m or more reframes the plot once the width has settled (AC-105).
+const reframeDebounce = createReframeDebounce({
+  tallestNow: () => (latestFrame ? tallestOf(latestFrame) : null),
+  reframe: () => {
+    if (latestFrame) frameCameraOnPlot(latestFrame);
+  },
+});
+// The road widths of the closed plot as one string, so a frame can tell a width change from a corner drag or a hover.
+function roadWidthKey(roads: EditorState['roads']): string {
+  return roads.map((r) => `${r.edgeIndex}:${r.widthM ?? ''}`).join('|');
 }
 
 // Set when an example or a shared link is loaded: the next frame has its result, so the camera can be framed on the plot then.
@@ -102,6 +119,7 @@ initLegend(legend);
 const mapStatus = createMapStatus(mapArea, () => basemap.retry());
 basemap.onStatus((status) => mapStatus.set(status));
 mapStatus.set(basemap.status());
+basemap.onTileNotice((visible) => mapStatus.setTileNotice(visible));
 
 // Only under ?test: a switch that makes the engine throw once. Without ?test the scheduler gets the real engine.
 const testMode = new URLSearchParams(window.location.search).has('test');
@@ -119,6 +137,7 @@ const evaluateForScheduler = testMode
 let buildingsFaded = false;
 let wasClosed = false;
 let hadWidth = false;
+let lastWidthKey = '';
 let maskedRing: unknown = null;
 const scheduler = createScheduler({
   store,
@@ -132,6 +151,10 @@ const scheduler = createScheduler({
     const hasWidth = closed && roads.some((r) => r.widthM !== null);
     if ((closed && !wasClosed) || (hasWidth && !hadWidth && frame.result?.status === 'ok') || (frameOnNextFrame && closed)) frameCameraOnPlot(frame);
     frameOnNextFrame = false;
+    const widthKey = closed ? roadWidthKey(roads) : '';
+    if (!closed) reframeDebounce.cancel();
+    else if (wasClosed && widthKey !== lastWidthKey) reframeDebounce.widthChanged();
+    lastWidthKey = widthKey;
     wasClosed = closed;
     hadWidth = hasWidth;
     // The ring's identity changes on every vertex move, so a drag re-cuts the buildings; hover and design switches do not.

@@ -19,6 +19,9 @@ const SHOT_START = join(SHOT_DIR, 'plot-studio-start.png');
 const SHOT_DESIGN_B = join(SHOT_DIR, 'plot-studio-design-b.png');
 const SHOT_HEIGHT_PLANE = join(SHOT_DIR, 'plot-studio-height-plane.png');
 const SHOT_SETBACKS = join(SHOT_DIR, 'plot-studio-setbacks.png');
+const SHOT_SUMMARY = join(SHOT_DIR, 'plot-studio-summary.png');
+const SHOT_SUMMARY_OFFICE = join(SHOT_DIR, 'plot-studio-summary-office-narrow.png');
+const SHOT_TILE_NOTICE = join(SHOT_DIR, 'plot-studio-tile-notice.png');
 // Plot P1 is centred here, a spot inside the zone that has real buildings under it.
 const CENTRE = [100.5635, 13.7295];
 // The map opens on the centroid of the ย.10-7 outline, read from the same file the app draws it from.
@@ -137,9 +140,10 @@ async function serveFromNode(route) {
   await route.fulfill(entry);
 }
 
-// Closing a plot now suggests a road edge from the live map, and clicking the suggested edge removes it. A setup step that
-// chooses edge N with a dispatched toggleRoadEdge would then sometimes remove its own road, so a dispatched toggle on an edge
-// that is already the suggested one does nothing here (typing its width confirms it). Real mouse clicks do not go through this.
+// Closing a plot now suggests a road edge from the live map. A setup step that chooses edge N with a dispatched toggleRoadEdge
+// would then only confirm the suggestion (AC-104) and leave the road row in the suggested state its later steps do not expect,
+// so a dispatched toggle on an edge that is already the suggested one does nothing here (typing its width confirms it). Real
+// mouse clicks do not go through this.
 async function keepSuggestedEdges(page) {
   await page.evaluate(() => {
     const hook = window.__plotStudio;
@@ -152,7 +156,8 @@ async function keepSuggestedEdges(page) {
 }
 
 // `fragment` is the part of the address after the query, for opening a shared link ('' or '#v=1&...').
-async function openApp(browser, viewport, fragment = '') {
+// `waitForMap: false` returns as soon as the app is up, for a check that must act while the first camera move is still running.
+async function openApp(browser, viewport, fragment = '', { waitForMap = true } = {}) {
   const context = await browser.newContext({ viewport });
   await context.route(/^https:\/\/tiles\.openfreemap\.org\//, serveFromNode);
   const page = await context.newPage();
@@ -172,6 +177,7 @@ async function openApp(browser, viewport, fragment = '') {
   await keepSuggestedEdges(page);
   // The live tile server is occasionally slow to answer; one reload is allowed before giving up.
   const mapLoaded = () => page.waitForFunction(() => window.__plotStudio.map.loaded(), null, { timeout: LOAD_TIMEOUT_MS, polling: 500 });
+  if (!waitForMap) return page;
   try {
     await mapLoaded();
   } catch {
@@ -356,10 +362,28 @@ async function checkPanelStates(browser) {
   await page.waitForSelector('.rule', { timeout: 10_000 });
   const rules = page.locator('.rule');
   const ruleCount = await rules.count();
-  const limits = await page.locator('.rule-limit').allInnerTexts();
-  const sources = await page.locator('.rule-source').allInnerTexts();
+  // The limit and source sit inside closed <details>, where innerText is empty, so they are read with textContent.
+  const limits = await page.locator('.rule-limit').evaluateAll((els) => els.map((el) => el.textContent));
+  const sources = await page.locator('.rule-source').evaluateAll((els) => els.map((el) => el.textContent));
   check(ruleCount >= 8 && limits.length === ruleCount && sources.length === ruleCount && [...limits, ...sources].every((t) => t.trim().length > 0),
-    `each of ${ruleCount} rules shows a limit and a source (AC-21)`);
+    `each of ${ruleCount} rules has a limit and a source (AC-21)`);
+
+  // AC-98: each row has a title, a value and a plain sentence; the legal text is behind a "Details" disclosure that starts closed.
+  const detailsState = await page.locator('.rule .rule-details').evaluateAll((els) => els.map((el) => ({ open: el.open, summary: el.querySelector('summary')?.textContent ?? '', inRow: el.closest('.rule') !== null })));
+  const plains = await page.locator('.rule .rule-plain').evaluateAll((els) => els.map((el) => el.textContent));
+  check(detailsState.length === ruleCount && detailsState.every((d) => d.inRow && !d.open && d.summary.startsWith('Details')), `each of ${ruleCount} rules has a closed "Details" disclosure (AC-98)`);
+  check(plains.length === ruleCount && plains.every((t) => /^[A-Z].*\.$/.test(t.trim())), `each of ${ruleCount} rules has a plain sentence (AC-98)`);
+  // Opening one disclosure shows the legal limit and the source document; the keyboard (Enter on the summary) does the same as a click.
+  const firstSummary = page.locator('.rule .rule-details summary').first();
+  await firstSummary.focus();
+  await page.keyboard.press('Enter');
+  check(await page.locator('.rule .rule-details').first().evaluate((el) => el.open && el.querySelector('.rule-limit').getBoundingClientRect().height > 0), 'Enter on a Details summary opens the limit text and source (AC-98)');
+  check((await firstSummary.boundingBox()).height >= 44, 'a Details summary is at least 44 px tall (AC-98)');
+  await page.keyboard.press('Enter');
+
+  // AC-99: the open-space row names each design's own requirement and the rule it comes from.
+  const openSpace = await page.locator('.rule:has(.rule-name:text-is("Open space (at full floor area)")) .rule-plain').textContent();
+  check(/^Design A needs [\d,]+\s?m², Design B needs [\d,]+\s?m² \(the larger of 30% of the plot and 4% of the floor area\)\.$/.test(openSpace.replace(/ /g, ' ')), `the open-space row names both designs ("${openSpace.replace(/ /g, ' ')}") (AC-99)`);
   const checkCount = await count('.check');
   const badges = await page.locator('.check .badge').allInnerTexts();
   const values = await page.locator('.check-values').allInnerTexts();
@@ -498,6 +522,29 @@ async function checkRoadSuggestion(browser) {
   await page.evaluate(({ point }) => window.__plotStudio.dispatch({ type: 'moveVertex', index: 3, point: [point[0] + 1e-6, point[1]] }), { point: found.points[3] });
   check(JSON.stringify(await roads()) === JSON.stringify(suggested), 'dragging a corner keeps the suggestion as it was (AC-65)');
 
+  // AC-104: clicking the suggested edge on the map confirms it. The label goes, the road row stays, and the width box stays empty.
+  await cameraSettled(page);
+  const suggestedEdge = suggested[0].edgeIndex;
+  const edgeMiddle = await page.evaluate((index) => {
+    const { map, vertices } = window.__plotStudio;
+    const ring = vertices();
+    const [a, b] = [ring[index], ring[(index + 1) % ring.length]];
+    const p = map.project([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
+    return [p.x, p.y];
+  }, suggestedEdge);
+  const mapBox = await page.locator('#map').boundingBox();
+  await page.mouse.move(mapBox.x + edgeMiddle[0], mapBox.y + edgeMiddle[1]);
+  await page.waitForTimeout(300);
+  await page.mouse.click(mapBox.x + edgeMiddle[0], mapBox.y + edgeMiddle[1]);
+  await page.waitForFunction(() => window.__plotStudio.roads().every((r) => !r.suggested), null, { timeout: 5_000 }).catch(() => {});
+  const kept = await roads();
+  check(
+    kept.length === 1 && kept[0].edgeIndex === suggestedEdge && kept[0].suggested === false && kept[0].widthM === null,
+    `clicking the suggested edge keeps it as a road without its label and with no width (${JSON.stringify(kept)}) (AC-104)`,
+  );
+  check(!(await page.locator('.road-row .tag.suggested').isVisible()) && (await page.locator('.road-row').count()) === 1, 'the "Suggested" label is gone and the road row is still there after the click (AC-104)');
+  check((await page.locator('.road-row input').inputValue()) === '' && (await page.locator('.design').count()) === 0, 'the road-width box stays empty and no designs appear until a width is typed (AC-104)');
+
   // Typing the width confirms it: the label goes, and the designs appear.
   await page.fill('.road-row input', '12');
   await page.waitForSelector('.design', { state: 'attached', timeout: 10_000 });
@@ -513,6 +560,15 @@ async function checkRoadSuggestion(browser) {
   await page.evaluate((index) => window.__plotStudio.dispatch({ type: 'toggleRoadEdge', index }), other);
   const replaced = await roads();
   check(again.length === 1 && replaced.length === 1 && replaced[0].edgeIndex === other && replaced[0].suggested === false, 'choosing another edge replaces the suggestion and drops its label (AC-62)');
+
+  // AC-104: the road row's Remove control still removes a suggested edge in one step.
+  await page.evaluate(() => window.__plotStudio.dispatch({ type: 'clearPlot' }));
+  await close();
+  const proposed = await roads();
+  check(proposed.length === 1 && proposed[0].suggested === true, 'a plot closed again gets a suggested edge to remove (AC-60)');
+  await page.click('.road-row [data-action="remove-road"]');
+  await page.waitForFunction(() => window.__plotStudio.roads().length === 0, null, { timeout: 5_000 }).catch(() => {});
+  check((await roads()).length === 0 && (await page.locator('.road-row').count()) === 0, 'the Remove control removes a suggested road edge (AC-104)');
   await page.context().close();
 }
 
@@ -577,6 +633,139 @@ async function checkExampleSites(browser) {
   await page.context().close();
 }
 
+// AC-94 to AC-97: the "What you can build" summary opens the results. On the "Regular plot" example at 1440 x 900 its heading and
+// the Floor area row are inside the panel without scrolling; the headline is 8 x the plot area; on "Narrow road" Design B fails
+// with its reason; and it follows a road width typed in the box, which keeps keyboard focus.
+async function checkResultsSummary(browser) {
+  const page = await openApp(browser, { width: 1440, height: 900 });
+  const loadExample = async (id) => {
+    await page.locator(`[data-example="${id}"]`).click();
+    await page.waitForSelector('.summary', { state: 'attached', timeout: 10_000 });
+  };
+  const resultRow = (name) => page.locator('.summary-table tbody tr').filter({ has: page.locator(`th:text-is("${name}")`) });
+  const toNumber = (text) => Number(text.replace(/[^\d.]/g, ''));
+
+  await loadExample('regular');
+  const inside = (box, panel) => box !== null && panel !== null && box.y >= panel.y && box.y + box.height <= panel.y + panel.height && box.x >= panel.x && box.x + box.width <= panel.x + panel.width;
+  const panelBox = await page.locator('#panel').boundingBox();
+  const headingBox = await page.locator('#summary-heading').boundingBox();
+  const rowBox = await resultRow('Floor area').boundingBox();
+  const scrollTop = await page.evaluate(() => document.getElementById('panel').scrollTop);
+  check(scrollTop === 0 && (await page.locator('#summary-heading').innerText()) === 'What you can build', 'the panel opens at the top with the "What you can build" heading (AC-96)');
+  check(inside(headingBox, panelBox), `the "What you can build" heading is inside the visible panel at 1440 x 900 without scrolling (heading ${headingBox && Math.round(headingBox.y)}-${headingBox && Math.round(headingBox.y + headingBox.height)}, panel ${panelBox && Math.round(panelBox.y)}-${panelBox && Math.round(panelBox.y + panelBox.height)}) (AC-96)`);
+  check(inside(rowBox, panelBox), `the Floor area row is inside the visible panel at 1440 x 900 without scrolling (row ${rowBox && Math.round(rowBox.y)}-${rowBox && Math.round(rowBox.y + rowBox.height)}, panel ${panelBox && Math.round(panelBox.y)}-${panelBox && Math.round(panelBox.y + panelBox.height)}) (AC-96)`);
+  const first = await page.locator('#panel .results > :first-child').getAttribute('aria-labelledby');
+  check(first === 'summary-heading', 'the summary is the first thing in the results, above the concept designs (AC-94)');
+
+  // AC-94: "Up to {binding limit} of floor area on this plot". A condominium has no cap, so the limit is 8 x the plot area and no reason line shows.
+  const headline = (await page.locator('.summary-headline').innerText()).replace(/\s/g, ' ');
+  const plotArea = toNumber((await page.locator('.facts dd').first().innerText()).split('\n')[0].replace(/m²/, ''));
+  const allowed = toNumber(headline.replace(/^Up to /, '').replace(/ m².*$/, ''));
+  check(/^Up to [\d,]+ m² of floor area on this plot$/.test(headline) && Math.abs(allowed - 8 * plotArea) <= 8, `the headline reads "${headline}", the floor area ratio limit of 8 x the ${plotArea} m² plot (AC-94)`);
+  check((await page.locator('.summary-limit-reason').count()) === 0, 'a condominium on the Regular plot has no limit reason line (AC-94)');
+
+  // AC-95: the table's columns, rows, and the share of the limit.
+  const columns = await page.locator('.summary-table thead th').allInnerTexts();
+  check(JSON.stringify(columns.slice(1)) === JSON.stringify(['Design A', 'Design B']), `the summary table has Design A and Design B columns (${JSON.stringify(columns)}) (AC-95)`);
+  const rowNames = await page.locator('.summary-table tbody th').allInnerTexts();
+  check(JSON.stringify(rowNames) === JSON.stringify(['Floor area', 'Floors', 'Height', 'Footprint', 'Result']), `the rows are Floor area, Floors, Height, Footprint and Result (${JSON.stringify(rowNames)}) (AC-95)`);
+  const shares = await resultRow('Floor area').locator('.summary-share').allInnerTexts();
+  const cardAreas = await page.locator('.design .facts dd.num').evaluateAll((els) => els.filter((el, i) => i % 4 === 0).map((el) => el.textContent));
+  check(shares.length === 2 && shares.every((t) => /^\d+% of the limit$/.test(t)), `each design's floor area shows its share of the limit (${JSON.stringify(shares)}) (AC-95)`);
+  const tableAreas = await resultRow('Floor area').locator('.summary-value').allInnerTexts();
+  check(cardAreas.length === 2 && tableAreas.every((t, i) => t === cardAreas[i]), `the table's floor areas ${JSON.stringify(tableAreas)} match the design cards ${JSON.stringify(cardAreas)} (AC-95)`);
+  const percentOk = tableAreas.every((t, i) => Math.abs(Number(shares[i].match(/^\d+/)[0]) - Math.round((toNumber(t) / allowed) * 100)) <= 1);
+  check(percentOk, `each share is the design's floor area over the allowed ${allowed} m², rounded (AC-95)`);
+  const regularResult = await resultRow('Result').locator('td').allInnerTexts();
+  check(regularResult.length === 2 && regularResult.every((t) => /^(Pass|Fail)/.test(t)), `the Result row reads Pass or Fail for both designs (${JSON.stringify(regularResult)}) (AC-95)`);
+  await page.screenshot({ path: SHOT_SUMMARY });
+  console.log(`screenshot: ${SHOT_SUMMARY}`);
+
+  // AC-97: a width typed in the road box updates the summary and the box keeps focus. 7 m is too narrow for the tower.
+  const road = page.locator('.road-row input').first();
+  await road.click();
+  await page.keyboard.press('Control+A');
+  await page.keyboard.type('7');
+  const typed = await eventually(() => resultRow('Result').locator('td').nth(1).innerText(), (t) => /^Fail/.test(t), 5_000);
+  const stillFocused = await page.evaluate(() => document.activeElement?.matches('.road-row input') === true && document.activeElement.value === '7');
+  check(/^Fail/.test(typed) && /road is 7\s*m wide/i.test(typed), `typing 7 in the road width box turns Design B to Fail with its reason in the summary (${JSON.stringify(typed)}) (AC-97)`);
+  check(stillFocused, 'the road width box keeps keyboard focus while the summary updates (AC-97)');
+
+  // AC-97: switching the building type updates the table without a reload.
+  const before = await resultRow('Floor area').innerText();
+  await page.locator('label.choice', { hasText: 'Office' }).click();
+  const after = await eventually(() => resultRow('Floor area').innerText(), (t) => t !== before, 5_000);
+  check(after !== before && (await page.locator('.summary-headline').count()) === 1, 'changing the building type updates the summary table in place (AC-97)');
+
+  // AC-100: switching the design keeps each tab's short label, and the card under it keeps the full design name.
+  const TAB_TEXT = { A: 'A · Mid-rise slab', B: 'B · Tower' };
+  const tabsAndCard = (regime) =>
+    page.evaluate(
+      (r) => ({
+        tabs: [...document.querySelectorAll('[role="tab"]')].map((t) => t.textContent),
+        selected: document.querySelector('[role="tab"][aria-selected="true"]')?.textContent ?? '',
+        heading: document.querySelector(`#design-panel-${r} h3`)?.textContent ?? '',
+        shown: document.querySelector(`#design-panel-${r}`)?.hidden === false,
+      }),
+      regime,
+    );
+  for (const regime of ['A', 'B']) {
+    await page.click(`[data-action="show-${regime}"]`);
+    const state = await eventually(() => tabsAndCard(regime), (s) => s.shown && s.selected === TAB_TEXT[regime], 5_000);
+    check(
+      JSON.stringify(state.tabs) === JSON.stringify(['A · Mid-rise slab', 'B · Tower']) && state.selected === TAB_TEXT[regime],
+      `showing Design ${regime} keeps the tab labels ${JSON.stringify(state.tabs)} and selects "${state.selected}" (AC-100)`,
+    );
+    check(new RegExp(`^Design ${regime}: `).test(state.heading), `the card shown for Design ${regime} is headed "${state.heading}", the full design name (AC-100)`);
+  }
+
+  // AC-95: "Narrow road" (a 7 m road) shows Fail with the access reason for Design B, and Design A still passes.
+  await loadExample('narrow');
+  const narrow = await eventually(() => resultRow('Result').locator('td').allInnerTexts(), (t) => t.length === 2 && /^Fail/.test(t[1]), 5_000);
+  check(/^Pass/.test(narrow[0]) && /^Fail/.test(narrow[1]) && /road is 7\s*m wide; a tower needs at least 10\s*m/i.test(narrow[1]), `on Narrow road the Design B column shows Fail with its reason (${JSON.stringify(narrow)}) (AC-95)`);
+
+  // AC-94, AC-95: an office on a road under 12 m is capped at 5,000 m²; the headline is that limit, a muted line says why, and shares are against it.
+  check(await page.locator('#panel input[name="building-type"][value="office"]').isChecked(), 'the Office type is still chosen on the Narrow road example');
+  const capHeadline = (await page.locator('.summary-headline').innerText()).replace(/\s/g, ' ');
+  const capReason = (await page.locator('.summary-limit-reason').innerText()).replace(/\s/g, ' ');
+  check(capHeadline === 'Up to 5,000 m² of floor area on this plot', `an office on the 7 m road reads "${capHeadline}", the cap and not 8 x the plot (AC-94)`);
+  check(capReason === 'Office on a road under 12 m: capped at 5,000 m²', `the reason line reads "${capReason}" (AC-94)`);
+  const capShares = await resultRow('Floor area').locator('.summary-share').allInnerTexts();
+  const capAreas = await resultRow('Floor area').locator('.summary-value').allInnerTexts();
+  check(capShares.length === 2 && capShares.every((t, i) => t === `${Math.round((toNumber(capAreas[i]) / 5000) * 100)}% of the limit`) && capShares[1].startsWith('100%'), `the shares are against 5,000 m² (${JSON.stringify(capShares)}) (AC-95)`);
+  const reasonColor = await page.locator('.summary-limit-reason').evaluate((el) => getComputedStyle(el).color);
+  const headlineColor = await page.locator('.summary-headline').evaluate((el) => getComputedStyle(el).color);
+  check(reasonColor !== headlineColor, 'the reason line is muted next to the headline (AC-94)');
+  const reasonBox = await page.locator('.summary-limit-reason').boundingBox();
+  const capRowBox = await resultRow('Floor area').boundingBox();
+  const capPanel = await page.locator('#panel').boundingBox();
+  check(inside(reasonBox, capPanel) && inside(capRowBox, capPanel), 'with the reason line shown, the headline reason and the Floor area row are still inside the visible panel (AC-96)');
+  await page.screenshot({ path: SHOT_SUMMARY_OFFICE });
+  console.log(`screenshot: ${SHOT_SUMMARY_OFFICE}`);
+
+  // AC-98: a Details disclosure the user opened stays open while a road width is typed, and the road box keeps focus.
+  const detailsOpen = () => page.locator('.rule .rule-details').evaluateAll((els) => els.map((el) => el.open));
+  await page.locator('.rule .rule-details summary').nth(2).click();
+  const openedOne = await detailsOpen();
+  check(openedOne[2] === true && openedOne.filter(Boolean).length === 1, 'opening the third rule Details opens only that one (AC-98)');
+  const roadBox = page.locator('.road-row input').first();
+  await roadBox.click();
+  await page.keyboard.press('Control+A');
+  await page.keyboard.type('9');
+  await eventually(() => resultRow('Result').locator('td').nth(1).innerText(), (t) => /road is 9\s*m wide/i.test(t), 5_000);
+  await page.keyboard.type('.5');
+  const rebuilt = await eventually(() => resultRow('Result').locator('td').nth(1).innerText(), (t) => /road is 9\.5\s*m wide/i.test(t), 5_000);
+  const openAfter = await detailsOpen();
+  const focusKept = await page.evaluate(() => document.activeElement?.matches('.road-row input') === true && document.activeElement.value === '9.5');
+  check(openAfter[2] === true && openAfter.filter(Boolean).length === 1, `the opened Details stays open after typing a road width (${JSON.stringify(openAfter)}; ${JSON.stringify(rebuilt)}) (AC-98)`);
+  check(focusKept, 'the road width box keeps focus while the results rebuild (AC-98)');
+  // A new plot starts with every Details closed again.
+  await loadExample('regular');
+  await eventually(detailsOpen, (o) => o.length > 0, 5_000);
+  check((await detailsOpen()).every((open) => !open), 'loading another example plot closes every Details (AC-98)');
+  await page.context().close();
+}
+
 // Building type and Thai land units, on plot P1 with a 12 m road (AC-40, AC-41, AC-44, AC-48, AC-66, AC-69). Its own page.
 async function checkBuildingTypeAndThaiUnits(browser) {
   const page = await openApp(browser, { width: 1440, height: 900 });
@@ -627,7 +816,8 @@ async function checkBuildingTypeAndThaiUnits(browser) {
   check(/^2,00\d m²/.test(condo.plotArea) && condo.plotArea.includes('1 rai 1 ngan 0 sq wah'), `P1 shows "${condo.plotArea}" (AC-66)`);
 
   // AC-41 and AC-44: Office with a mouse click changes the totals, and Condominium restores them; the plot and road do not change.
-  const rulesText = async () => flat(await page.locator('.rules').innerText());
+  // The rules' legal text is inside closed <details>, so read textContent, not the rendered text.
+  const rulesText = async () => flat(await page.locator('.rules').evaluate((el) => el.textContent));
   check((await rulesText()).includes('max(30% of plot, 4% of floor area)'), 'Condominium shows the 30% open-space rule (AC-41)');
   await page.click('#panel label.choice:has(input[value="office"])');
   await page.waitForFunction(() => document.querySelector('#panel .rules')?.textContent.includes('max(10% of plot, 4% of floor area)'), null, { timeout: 10_000 });
@@ -778,6 +968,7 @@ async function checkRuleStepper(browser) {
   await showDesign('A');
   const capA = await eventually(caption, (c) => c.startsWith('Floor-area cap') && c !== capB);
   check(/removes 4\d\d m² of floor area/.test(capA) && capA.includes('10,000 m²'), `Design A's floor-area cap removes about 472 m² against 10,000 m² ("${capA}") (AC-55)`);
+  check(/\(a mid-rise building must stay under 10,000 m²\)$/.test(capA) && !capA.includes('may have here'), `Design A's floor-area cap says a mid-rise building must stay under 10,000 m² ("${capA}") (AC-102)`);
 
   // AC-56, AC-57: the step is kept when the design, the road width or the building type changes.
   await stepTo('far-cap');
@@ -886,6 +1077,84 @@ async function checkTileFailureAfterLoad(browser) {
   check(true, 'drawing still starts after a failed tile (AC-87)');
   await eventually(() => page.evaluate(() => window.__plotStudio.map.loaded()), Boolean, 30_000);
   check(!(await noticeShown()), 'the map failure notice is still hidden at the end of the step (AC-87)');
+  await page.context().close();
+}
+
+// AC-106: once the map has loaded, 5 or more failed tile requests within 10 s show the non-blocking notice, which does not cover
+// the panel or the map controls and leaves the map usable; it goes away at the next idle with no new failure. The aborted
+// requests are the only console messages this step allows, matched by their own URLs.
+async function checkTileFailureNotice(browser) {
+  const page = await openApp(browser, { width: 1440, height: 900 });
+  await page.waitForSelector('.map-status.loading', { state: 'hidden', timeout: 30_000 });
+  const notice = page.locator('.map-status.warning');
+  check(!(await notice.isVisible()), 'no tile notice after a clean first load (AC-106)');
+
+  // The results are drawn before the tiles start to fail, so the notice has a panel beside it to leave alone (AC-106).
+  await page.locator('[data-example="regular"]').click();
+  await page.waitForSelector('.summary', { state: 'attached', timeout: 10_000 });
+
+  let armed = false;
+  const abortedUrls = new Set();
+  expectConsoleError((_text, url) => abortedUrls.has(url));
+  await page.context().route(/^https:\/\/tiles\.openfreemap\.org\/.*\.pbf/, (route) => {
+    if (!armed) return route.fallback();
+    abortedUrls.add(route.request().url());
+    return route.abort();
+  });
+  armed = true;
+  // A view the map has not loaded yet, so it has to ask for tiles, all of which fail.
+  await page.evaluate(() => window.__plotStudio.map.jumpTo({ center: [100.66, 13.8], zoom: 15.3 }));
+  await notice.waitFor({ state: 'visible', timeout: 30_000 }).catch(() => {});
+  check(abortedUrls.size >= 5, `at least 5 tile requests were aborted after the first load (${abortedUrls.size}) (AC-106)`);
+  check(await notice.isVisible(), 'the tile notice shows once 5 tile requests have failed (AC-106)');
+  check((await notice.innerText()).trim() === 'Some map tiles failed to load. Check your connection.', 'the notice reads "Some map tiles failed to load. Check your connection." (AC-106)');
+  check((await notice.getAttribute('role')) === 'status', 'the notice is a role="status" message, not an alert (AC-106)');
+  check(!(await page.locator('.map-status.failed').isVisible()), 'the full-screen map failure notice stays hidden (AC-106, AC-87)');
+
+  // Non-blocking: clear of the panel and the zoom controls, and the map still zooms.
+  const noticeBox = await notice.boundingBox();
+  const panelBox = await page.locator('#panel').boundingBox();
+  const controlsBox = await page.locator('.maplibregl-ctrl-top-right').boundingBox();
+  check(!intersects(noticeBox, panelBox) && !intersects(noticeBox, controlsBox), 'the notice covers neither the panel nor the map controls at 1440 x 900 (AC-106)');
+  const box = await page.locator('#map').boundingBox();
+  const start = await camera(page);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, -400);
+  const zoomed = await eventually(() => camera(page), (c) => c.zoom > start.zoom + 0.2);
+  check(zoomed.zoom > start.zoom + 0.2, 'the map still zooms while the notice shows (AC-106)');
+  await page.screenshot({ path: SHOT_TILE_NOTICE });
+  console.log(`screenshot: ${SHOT_TILE_NOTICE}`);
+
+  // On a phone the notice also stays clear of the zoom controls.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(300);
+  const phoneNotice = await notice.boundingBox();
+  const phoneControls = await page.locator('.maplibregl-ctrl-top-right').boundingBox();
+  check(await notice.isVisible(), 'the notice is still shown at 390 x 844 (AC-106)');
+  check(phoneNotice !== null && phoneControls !== null && !intersects(phoneNotice, phoneControls) && phoneNotice.x >= 0 && phoneNotice.x + phoneNotice.width <= 390, 'the notice stays inside the screen and clear of the map controls at 390 x 844 (AC-106)');
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  // The notice is not in the panel's way: a road width typed while it is up is applied, and the results are still drawn.
+  // Clicking the box fails if the notice covers it, so this also checks that the notice does not block the panel (AC-106).
+  await page.locator('.road-row input').first().click({ timeout: 5_000 });
+  await page.keyboard.press('Control+A');
+  await page.keyboard.type('30');
+  const applied = await eventually(() => page.evaluate(() => window.__plotStudio.roads().some((r) => r.widthM === 30)), Boolean, 10_000);
+  check(applied, 'a road width typed while the tile notice is up is applied (AC-106)');
+  check((await page.locator('.summary-table').count()) === 1 && (await page.locator('.design').count()) === 2, 'the summary and both design cards are still drawn after the width change (AC-106)');
+
+  // Recovery: tiles load again, and the next idle with no new failure hides the notice.
+  armed = false;
+  await page.evaluate(() => window.__plotStudio.map.jumpTo({ center: [100.62, 13.78], zoom: 15.3 }));
+  const cleared = await eventually(
+    async () => {
+      await settle(page);
+      return !(await notice.isVisible());
+    },
+    Boolean,
+    45_000,
+  );
+  check(cleared, 'the notice is hidden at the next idle once tiles load again (AC-106)');
   await page.context().close();
 }
 
@@ -1022,6 +1291,111 @@ async function checkTallTowerFraming(browser) {
     console.log(`screenshot: ${file}`);
     await page.context().close();
   }
+}
+
+// AC-105: on the "Regular plot" example, widening the road makes the tower taller by 3 m or more, and 0.8 s after the width stops
+// changing the camera reframes so the tower's top stays in the map. Dragging a plot corner afterwards leaves the camera alone.
+async function checkReframeAfterWidthChange(browser) {
+  const page = await openApp(browser, { width: 1440, height: 900 });
+  await page.locator('[data-example="regular"]').click();
+  await page.waitForSelector('.road-row input', { timeout: 10_000 });
+  await page.waitForSelector('.design', { state: 'attached', timeout: 10_000 });
+  await page.click('[data-action="show-B"]');
+  await page.waitForFunction(() => document.querySelector('#design-panel-B')?.hidden === false, null, { timeout: 5_000 });
+  await cameraSettled(page);
+  const tallest = () =>
+    page.evaluate(() => {
+      const heightOf = (id) => {
+        const dt = [...document.querySelectorAll(`#design-panel-${id} .facts dt`)].find((el) => el.textContent.trim() === 'Height');
+        return Number((dt?.nextElementSibling?.textContent ?? '').replace(/[^0-9.]/g, ''));
+      };
+      return Math.max(heightOf('A'), heightOf('B'));
+    });
+  const before = await tallest();
+  const cameraBefore = await camera(page);
+
+  await page.fill('.road-row input', '30');
+  const after = await eventually(tallest, (m) => Math.abs(m - before) >= 3, 10_000);
+  check(Math.abs(after - before) >= 3, `widening the road from 12 m to 30 m moves the tallest design from ${before} m to ${after} m, by 3 m or more (AC-105)`);
+  await page.waitForTimeout(1000);
+  const cameraAfter = await eventually(() => camera(page), (c) => Math.abs(c.zoom - cameraBefore.zoom) > 0.01 || Math.abs(c.lat - cameraBefore.lat) > 1e-6 || Math.abs(c.lng - cameraBefore.lng) > 1e-6, 5_000);
+  check(
+    Math.abs(cameraAfter.zoom - cameraBefore.zoom) > 0.01 || Math.abs(cameraAfter.lat - cameraBefore.lat) > 1e-6 || Math.abs(cameraAfter.lng - cameraBefore.lng) > 1e-6,
+    `the camera reframed after the road width settled (zoom ${cameraBefore.zoom.toFixed(2)} to ${cameraAfter.zoom.toFixed(2)}) (AC-105)`,
+  );
+  await cameraSettled(page);
+  await settle(page);
+  await page.evaluate(() => {
+    document.querySelector('.legend').style.visibility = 'hidden';
+  });
+  const mapBox = await page.locator('#map').boundingBox();
+  const clearRows = Math.round(mapBox.height * 0.05);
+  const seen = await eventually(
+    async () => ({ moving: await page.evaluate(() => window.__plotStudio.map.isMoving()), ...(await designPixelRows(page, mapBox)) }),
+    (r) => !r.moving && r.count > 200 && r.top >= clearRows,
+    15_000,
+  );
+  check(seen.count > 200 && seen.top >= clearRows, `the tower's top is in view after the reframe (first design-colour row ${seen.top} of ${seen.height}, ${seen.count} pixels) (AC-105)`);
+  await page.evaluate(() => {
+    document.querySelector('.legend').style.visibility = '';
+  });
+
+  // Dragging a corner never reframes, even though the result changes.
+  const settledCamera = await camera(page);
+  await page.evaluate(() => {
+    const { dispatch, vertices } = window.__plotStudio;
+    const [lng, lat] = vertices()[2];
+    dispatch({ type: 'moveVertex', index: 2, point: [lng + 0.00005, lat + 0.00005] });
+  });
+  await page.waitForTimeout(1500);
+  const afterDrag = await camera(page);
+  check(
+    Math.abs(afterDrag.zoom - settledCamera.zoom) < 1e-6 && Math.abs(afterDrag.lat - settledCamera.lat) < 1e-9 && Math.abs(afterDrag.lng - settledCamera.lng) < 1e-9,
+    'dragging a plot corner does not move the camera (AC-105)',
+  );
+  await page.context().close();
+}
+
+// AC-105: the camera reframes only when a road width changes. Loading an example over a drawn plot, or opening a shared link, must
+// not schedule a reframe. The check pans the map as soon as the load starts moving it, so any reframe that the load wrongly
+// scheduled would fire, 0.8 s later, after the pan and put the camera back on the plot.
+async function checkNoReframeOnLoad(browser) {
+  const VIEWPORT = { width: 1440, height: 900 };
+  const panAfterLoad = async (page, { waitUntilMoving }) => {
+    if (waitUntilMoving) await page.waitForFunction(() => window.__plotStudio.map.isMoving(), null, { timeout: 10_000 });
+    await page.evaluate(() => {
+      const map = window.__plotStudio.map;
+      const c = map.getCenter();
+      map.jumpTo({ center: [c.lng + 0.004, c.lat] });
+    });
+    const panned = await camera(page);
+    await page.waitForTimeout(1500);
+    const later = await camera(page);
+    return { panned, later };
+  };
+
+  const page = await openApp(browser, VIEWPORT);
+  await page.locator('[data-example="regular"]').click();
+  await page.waitForSelector('.design', { state: 'attached', timeout: 10_000 });
+  await cameraSettled(page);
+  await page.locator('[data-example="narrow"]').click();
+  await page.waitForFunction(() => window.__plotStudio.roads().some((r) => r.widthM === 7), null, { timeout: 10_000 });
+  const example = await panAfterLoad(page, { waitUntilMoving: true });
+  check(
+    Math.abs(example.later.lng - example.panned.lng) < 1e-7 && Math.abs(example.later.lat - example.panned.lat) < 1e-7,
+    `loading the Narrow road example over a drawn plot does not reframe: the pan made as it loads is kept (AC-105)`,
+  );
+  await page.context().close();
+
+  // The link's own camera move starts as soon as the plot is drawn, so the page is not waited on for its tiles first.
+  const linked = await openApp(browser, VIEWPORT, linkFragment(P1, 'office', '0:12'), { waitForMap: false });
+  await linked.waitForSelector('.design', { state: 'attached', timeout: 10_000 });
+  const opened = await panAfterLoad(linked, { waitUntilMoving: false });
+  check(
+    Math.abs(opened.later.lng - opened.panned.lng) < 1e-7 && Math.abs(opened.later.lat - opened.panned.lat) < 1e-7,
+    'opening a shared link does not reframe: the pan made as it loads is kept (AC-105)',
+  );
+  await linked.context().close();
 }
 
 // AC-90: at 360 x 640 and 390 x 844 the legend never overlaps the map credits box: closed, open, and with the credits opened too.
@@ -1234,7 +1608,40 @@ async function checkPageContainedAndPanelLayout(browser) {
     await page.evaluate(() => {
       document.getElementById('panel').scrollTop = 0;
     });
+    // AC-100: each design tab is one line tall (its height is its padding, borders and one line of text), at 1440 and at 390.
+    const tabs = await page.evaluate(() =>
+      [...document.querySelectorAll('[role="tab"]')].map((tab) => {
+        const style = getComputedStyle(tab);
+        const chrome = ['paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth'].reduce((sum, key) => sum + parseFloat(style[key]), 0);
+        const line = style.lineHeight === 'normal' ? parseFloat(style.fontSize) * 1.5 : parseFloat(style.lineHeight);
+        return { text: tab.textContent, height: tab.getBoundingClientRect().height, oneLine: Math.max(line + chrome, parseFloat(style.minHeight) || 0) };
+      }),
+    );
+    check(
+      tabs.length === 2 && tabs[0].text === 'A · Mid-rise slab' && tabs[1].text === 'B · Tower' && tabs.every((t) => t.height <= t.oneLine + 1),
+      `${label}: the design tabs read ${JSON.stringify(tabs.map((t) => t.text))} and each is one line tall (${JSON.stringify(tabs.map((t) => Math.round(t.height)))} px, one line ${Math.round(tabs[0].oneLine)} px) (AC-100)`,
+    );
+    if (viewport.width === 390) {
+      await page.locator('[role="tablist"]').scrollIntoViewIfNeeded();
+      const tabShot = join(SHOT_DIR, 'plot-studio-design-tabs-390x844.png');
+      await page.screenshot({ path: tabShot });
+      console.log(`screenshot: ${tabShot}`);
+      await page.evaluate(() => {
+        document.getElementById('panel').scrollTop = 0;
+      });
+    }
+    const cardHeads = await page.locator('.design h3').allInnerTexts();
+    check(cardHeads.length === 2 && cardHeads.every((t) => /^Design [AB]: /.test(t)), `${label}: the design card headings keep the full names (${JSON.stringify(cardHeads)}) (AC-100)`);
     const before = { clear: await box(page, '[data-action="clear"]'), copy: await box(page, '[data-action="copy-link"]') };
+    const recentreBox = await box(page, '[data-action="recentre"]');
+    if (viewport.width === 1440) {
+      const tops = [recentreBox.y, before.copy.y, before.clear.y];
+      check(tops.every((y) => Math.abs(y - tops[0]) < 1), `${label}: Recentre on plot, Copy link and Clear plot sit on one row (tops ${JSON.stringify(tops.map(Math.round))}) (AC-101)`);
+    } else {
+      const wide = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth }));
+      check(wide.scrollWidth <= wide.innerWidth, `${label}: the page has no horizontal scroll (${wide.scrollWidth} of ${wide.innerWidth} px) (AC-101)`);
+      check([recentreBox, before.copy, before.clear].every((b) => b.height >= 44), `${label}: the plot action buttons are at least 44 px tall (AC-101)`);
+    }
     await page.click('[data-action="copy-link"]');
     const announced = await eventually(() => page.locator('#panel p[role="status"]:not(:empty)').allInnerTexts(), (t) => t.includes('Link copied'), 3_000);
     const after = { clear: await box(page, '[data-action="clear"]'), copy: await box(page, '[data-action="copy-link"]') };
@@ -1398,6 +1805,17 @@ async function main() {
     // Real buildings under the plot are hidden while it is drawn (AC-26) and that follows a vertex move (AC-37).
     const underP1 = await buildingsTouching(page, P1);
     check(underP1.layer !== null, 'the style has a 3D building layer to cut');
+    // AC-103: shop and point-of-interest layers are hidden; street names, transit lines and the zone outline stay.
+    const layers = await page.evaluate(() => {
+      const { map } = window.__plotStudio;
+      return map.getStyle().layers.map((layer) => ({ id: layer.id, sourceLayer: layer['source-layer'] ?? null, visible: map.getLayoutProperty(layer.id, 'visibility') !== 'none' }));
+    });
+    const poiLayers = layers.filter((layer) => layer.sourceLayer === 'poi');
+    const visiblePoi = poiLayers.filter((layer) => layer.visible).map((layer) => layer.id);
+    check(poiLayers.length > 0 && visiblePoi.length === 0, `no visible map layer has the source layer poi (${poiLayers.length} poi layers, visible: ${JSON.stringify(visiblePoi)}) (AC-103)`);
+    const visibleNames = layers.filter((layer) => layer.visible && /name/.test(layer.sourceLayer ?? '')).length;
+    const zoneVisible = await page.evaluate(() => window.__plotStudio.map.getStyle().layers.filter((layer) => /zone/.test(layer.id)).every((layer) => window.__plotStudio.map.getLayoutProperty(layer.id, 'visibility') !== 'none'));
+    check(visibleNames > 0 && zoneVisible, `street name layers stay visible (${visibleNames}) and so does the zone outline (AC-103)`);
     check(underP1.source > 0, `P1 sits over real buildings in the map data (${underP1.source} touching)`);
     await page.waitForFunction(() => window.__plotStudio.map.loaded(), null, { timeout: 15_000 });
     const renderedUnderP1 = await eventually(() => buildingsTouching(page, P1), (b) => b.rendered === 0);
@@ -1597,13 +2015,17 @@ async function main() {
     await checkPanelStates(browser);
     await checkRoadSuggestion(browser);
     await checkExampleSites(browser);
+    await checkResultsSummary(browser);
     await checkBuildingTypeAndThaiUnits(browser);
     await checkRuleStepper(browser);
     await checkShareLink(browser);
     await checkMapFailure(browser);
     await checkTileFailureAfterLoad(browser);
+    await checkTileFailureNotice(browser);
     await checkEngineErrorRecovery(browser);
     await checkTallTowerFraming(browser);
+    await checkReframeAfterWidthChange(browser);
+    await checkNoReframeOnLoad(browser);
     await checkLegendClearOfCredits(browser);
     await checkPageContainedAndPanelLayout(browser);
 

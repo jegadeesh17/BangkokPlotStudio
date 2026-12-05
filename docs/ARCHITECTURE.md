@@ -2,9 +2,9 @@
 
 How the tool is built: stack, modules and their seams, data flow, the rules engine's types, geometry, rendering, tests and performance.
 
-Status: FROZEN (M2)
+Status: FROZEN
 
-The first release's architecture was frozen on 2026-12-04. This revision adds the second release, "Live rules and break-proofing", as a change request against it: every change to a frozen contract is additive (a widened type or an optional field) and is recorded in [ADR-0022](DECISIONS.md#adr-0022-office-as-the-second-building-type-provisional-owner-to-confirm) to [ADR-0028](DECISIONS.md#adr-0028-threejs-not-pursued-in-the-second-release). The project owner accepted it on 2026-12-04 and it is frozen again; from here it changes only through a new ADR that supersedes the one it changes. The reasons behind each choice are in [DECISIONS.md](DECISIONS.md); the behaviour it must deliver is in [SPEC.md](SPEC.md).
+The first release's architecture was frozen on 2026-12-04. This revision adds the second release, "Live rules and break-proofing", as a change request against it: every change to a frozen contract is additive (a widened type or an optional field) and is recorded in [ADR-0022](DECISIONS.md#adr-0022-office-as-the-second-building-type-provisional-owner-to-confirm) to [ADR-0028](DECISIONS.md#adr-0028-threejs-not-pursued-in-the-second-release). The project owner accepted it on 2026-12-04 and it is frozen again; from here it changes only through a new ADR that supersedes the one it changes. The third release (2026-12-05) is presentation only and changes no frozen contract; see [Changes in the third release](#changes-in-the-third-release). The reasons behind each choice are in [DECISIONS.md](DECISIONS.md); the behaviour it must deliver is in [SPEC.md](SPEC.md).
 
 ## Overview
 
@@ -23,6 +23,24 @@ A static single-page app. The developer draws a plot on a 3D map of Sukhumvit So
 | Break-proofing | engine tests, basemap, panel, camera, CSS | [Break-proofing](#break-proofing) | none |
 
 If time runs short, features are cut in the order of [ADR-0027](DECISIONS.md#adr-0027-cut-line-for-the-second-release): presentation extras (Thai units, examples, share link), then the edge suggestion, then the stepper. Building type and break-proofing are never cut. No new runtime or development dependency is added. The repository already holds stand-in versions of some of these features; [Stand-in code to delete](#stand-in-code-to-delete) lists them and what replaces each.
+
+## Changes in the third release
+
+Presentation only, recorded in [ADR-0029](DECISIONS.md#adr-0029-clicking-a-suggested-road-edge-confirms-it) and [ADR-0030](DECISIONS.md#adr-0030-third-release-is-presentation-only). Every frozen contract stays as it is: `src/rules/` (the engine, `EvaluateInput`, `EvaluateResult` and every rule label and limit text) and `src/app/share-link.ts` (link format version 1) do not change, and neither do `Scene`, `SceneRenderer` or the seams table. No new dependency.
+
+| Change | Where it lives | AC | ADR |
+|---|---|---|---|
+| "What you can build" summary with a Design A / Design B table | `src/ui/summary.ts` (new): a pure builder `(result, buildingType) => HTMLElement`, first child of the results in `panel.ts` | AC-94 to AC-97 | ADR-0030 |
+| Plain-language rule rows; engine limit text and source behind a closed "Details" | `src/ui/rule-copy.ts` (new): a map from every `RuleId` to a title and a plain sentence; `panel.ts` rules section | AC-98, AC-99 | ADR-0030 |
+| Short design tab labels | `panel.ts` (an interface map; card headings keep the design name) | AC-100 | ADR-0030 |
+| Plot buttons on one row; Design A floor-area-cap caption | `src/style.css`; `src/ui/stepper.ts` | AC-101, AC-102 | none |
+| Point-of-interest layers hidden | `src/basemap/basemap.ts`: after the style loads, visibility `none` on every layer whose source layer is `poi` | AC-103 | ADR-0030 |
+| Clicking a suggested road edge confirms it | `src/editor/editor-reducer.ts`, road toggle (see [Editor behaviour](#editor-behaviour)) | AC-104 | ADR-0029 |
+| Camera reframes after a road-width change settles | `src/app/camera.ts`: pure `shouldReframe(prevTallestM, nextTallestM): boolean` (true at a change of 3 m or more); `main.ts` waits 800 ms after the last width change and compares with the height last framed; vertex drags never reframe | AC-105 | ADR-0030 |
+| Notice when map tiles keep failing | a pure failure counter in `src/basemap/basemap.ts` (5 or more failures within 10 s after the first idle; cleared at the next idle with no new failures) feeding a non-blocking `role="status"` notice in `src/ui/map-status.ts` | AC-106 | ADR-0030 |
+
+- **Testing:** `summary.ts` and `rule-copy.ts` are pure and tested in Node with the engine fixture (`summary.test.ts`; `rule-copy.test.ts` covers every `RuleId`); `shouldReframe` in `camera.test.ts`; the tile-failure counter with fake timers, like the AC-87 tests; the reducer change in `editor-reducer.test.ts`. The browser check gains the AC-96, AC-95 ("Narrow road"), AC-103 and AC-106 assertions.
+- **Unchanged rules:** panel sections rebuild only when their data changes, so typing in a road-width box keeps focus (AC-97); the page never scrolls past the panel; `src/structure.test.ts` gains no exception.
 
 ## Technology stack
 
@@ -91,7 +109,7 @@ flowchart LR
 - **basemap**: creates the MapLibre map, keeps the worker-URL fix, restyles the style's `building-3d` layer, fades it when a plot exists, hides the buildings that touch the plot (`setPlotMask`), reports load status (tile failures after the first load are not fatal), and returns road lines and building outlines from loaded tiles (`roadLines`, `buildingOutlines`). Hides style, source and layer ids.
 - **editor**: a pure reducer (`editorReducer(state, event)`) plus a thin binding to map pointer events. Hides click-vs-drag, closing the ring, drag-pan toggling, the 50-vertex cap, and how a suggested road becomes a chosen one.
 - **app**: the store, the frame scheduler, `toEvaluateInput(state)`, `buildScene(state, result)`, camera framing (`camera.ts`), the road-suggestion watcher, the share-link codec and binding, and the example plots. Composition happens in `main.ts`.
-- **ui**: the panel (building-type control, examples, rules table, stepper and captions, checklists, floor tables, messages, road rows, design toggle, copy link), legend, map status and number formatting (including Thai land units).
+- **ui**: the panel (building-type control, examples, results summary, rules table with plain-language copy, stepper and captions, checklists, floor tables, messages, road rows, design toggle, copy link), legend, map status (including the tile-failure notice) and number formatting (including Thai land units). The summary (`summary.ts`) and rule copy (`rule-copy.ts`) are pure builders over the engine result.
 
 ## Seams
 
@@ -317,7 +335,7 @@ export type EditorEvent = /* first-release events */
   | { type: 'showNotice'; text: string };
 ```
 
-- **Suggested road rules:** a valid width typed on a suggested road clears `suggested`. Clicking another edge while an unconfirmed suggestion exists replaces it (AC-62); clicking the suggested edge removes it, as any road toggle does. Dragging a vertex never adds or replaces a road (AC-65).
+- **Suggested road rules:** a valid width typed on a suggested road clears `suggested`. Clicking another edge while an unconfirmed suggestion exists replaces it (AC-62); clicking the suggested edge confirms it: the road stays, `suggested` becomes false and the width box stays empty (AC-104, [ADR-0029](DECISIONS.md#adr-0029-clicking-a-suggested-road-edge-confirms-it)). Clicking a confirmed road removes it, and the road row's remove control removes a suggested one. Dragging a vertex never adds or replaces a road (AC-65).
 
 ```ts
 // src/app/store.ts (additions)
@@ -353,7 +371,7 @@ roadLines(bounds: readonly [LngLat, LngLat]): LngLat[][];  // added to Basemap
 - **Width:** the road-width box of a suggested road is empty and is never filled from map data (AC-61, AC-64); the prompt asks for the width.
 - **Display:** "suggested" is a panel label only, on the road row. The `Scene` is unchanged: `buildScene` draws a suggested edge exactly like a chosen one (`role: 'road'`), and the renderer never learns the difference.
 - **Shared helper:** `road-suggestion.ts` also exports `qualifyingEdges(plot, roads): { edgeIndex: number; distanceM: number }[]` (every edge meeting the 25 m and 20° thresholds, nearest first); `suggestRoadEdge` returns its first entry, and the example-site check reuses it.
-- **Test runs:** the watcher runs under `?test` too, so the AC-60 browser check sees the real behaviour. Checks set up with `loadPlot` and roads never trigger it. The real-mouse drawing check reads the panel after closing the plot: if the edge it wants is already suggested it types the width; otherwise it clicks that edge, which replaces any unconfirmed suggestion (AC-62). It never clicks a suggested edge, because that removes it.
+- **Test runs:** the watcher runs under `?test` too, so the AC-60 browser check sees the real behaviour. Checks set up with `loadPlot` and roads never trigger it. The real-mouse drawing check reads the panel after closing the plot: if the edge it wants is already suggested it types the width; otherwise it clicks that edge, which replaces any unconfirmed suggestion (AC-62). It never clicks a suggested edge, because that confirms it rather than choosing a different one.
 
 ## Shareable link
 
@@ -433,6 +451,7 @@ The fault switch for AC-88 is one of two new test-only hooks in the app (the oth
 | Very sharp corner or spike | normal result | no error; setbacks hold to 0.01 m | AC-85 |
 | Engine throws (a bug) | none; `frame.error` set | error message; road rows and Clear stay usable; next change retries | AC-88 |
 | A tile fails after the first load | none | nothing; the map stays usable (full-screen error only for style or first-load failure) | AC-87 |
+| 5 or more tiles fail within 10 s after the first load | none | non-blocking "Some map tiles failed to load. Check your connection."; hidden at the next idle with no new failures | AC-106 |
 | Link damaged or invalid | not evaluated beyond the check | empty start state and "This link could not be opened. Draw a plot to start." | AC-80 |
 | Browser refuses `replaceState` or the clipboard | none | address not updated (caught); "Copy failed: copy the address bar instead." | AC-76, AC-78 |
 | No pointing device | none | "Drawing needs a mouse or touch screen." | AC-91 |
@@ -475,7 +494,7 @@ src/
               geo/  local-plane.ts  kernel.ts  polygon-ops.ts  clipper2-ops.ts
               data/ zone-y10-7.geo.json   (traced from the official map, ADR-0002)
   ui/         panel.ts  dom.ts  format.ts  legend.ts  map-status.ts  verdict.ts
-              stepper.ts (new)
+              stepper.ts  summary.ts  rule-copy.ts
   style.css
 ```
 

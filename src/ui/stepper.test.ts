@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { evaluate } from '../rules';
-import type { EnvelopeStage, EvaluateResult } from '../rules';
+import type { BuildingType, EnvelopeStage, EvaluateResult } from '../rules';
 import { FIXTURE_INPUT } from '../rules/fixture';
+import { createPlane } from '../rules/geo/local-plane';
+import { floorAreaLimits } from './rule-copy';
 import { HEIGHT_PLANE_EXPLANATION, STAGE_IDS, STAGE_LABELS, stageCaption } from './stepper';
 
 const N = '\u00a0';
@@ -55,6 +57,44 @@ describe('stageCaption', () => {
     expect(stageCaption(stage({ id: 'far-cap', capacityM2: 8000, limitM2: 10000 }), 'A', 'condominium')).toBe('Floor-area cap: not binding');
   });
 
+  // AC-102: with the engine's limits at hand, Design A says which limit binds.
+  it('AC-102 tells Design A that a mid-rise building must stay under the limit when the mid-rise limit binds', () => {
+    const limits = { farM2: 16000, midRiseM2: 10000, roadCap: null };
+    const cap = stage({ id: 'far-cap', removed: { value: 657, unit: 'm2' }, capacityM2: 10657, limitM2: 10000 });
+    expect(stageCaption(cap, 'A', 'condominium', limits)).toBe(`Floor-area cap: removes 657${N}m² of floor area (a mid-rise building must stay under 10,000${N}m²)`);
+    expect(stageCaption(cap, 'A', 'condominium', limits)).not.toContain('may have here');
+  });
+
+  it('AC-102 names the office road cap when it binds, not the mid-rise limit', () => {
+    const limits = { farM2: 16000, midRiseM2: 10000, roadCap: { m2: 5000, minRoadM: 12 } };
+    const cap = stage({ id: 'far-cap', removed: { value: 4000, unit: 'm2' }, capacityM2: 9000, limitM2: 5000 });
+    const caption = stageCaption(cap, 'A', 'office', limits);
+    expect(caption).toBe(`Floor-area cap: removes 4,000${N}m² of floor area (an office on a road under 12${N}m may have at most 5,000${N}m²)`);
+    expect(caption).not.toContain('mid-rise');
+  });
+
+  it('AC-102 names the floor area ratio when it binds on a smaller plot', () => {
+    const limits = { farM2: 8000, midRiseM2: 10000, roadCap: null };
+    const cap = stage({ id: 'far-cap', removed: { value: 300, unit: 'm2' }, capacityM2: 8300, limitM2: 8000 });
+    const caption = stageCaption(cap, 'A', 'condominium', limits);
+    expect(caption).toBe(`Floor-area cap: removes 300${N}m² of floor area (the floor area ratio allows at most 8,000${N}m² on this plot)`);
+    expect(caption).not.toContain('mid-rise');
+  });
+
+  it('AC-102 says only how much the type may have when the limits are unknown or none matches', () => {
+    const cap = stage({ id: 'far-cap', removed: { value: 657, unit: 'm2' }, capacityM2: 10657, limitM2: 10000 });
+    const expected = `Floor-area cap: removes 657${N}m² of floor area (the most a condominium may have here is 10,000${N}m²)`;
+    expect(stageCaption(cap, 'A', 'condominium')).toBe(expected);
+    expect(stageCaption(cap, 'A', 'condominium', { farM2: 16000, midRiseM2: null, roadCap: null })).toBe(expected);
+    expect(stageCaption(stage({ id: 'far-cap', removed: { value: 657, unit: 'm2' } }), 'A', 'condominium')).toBe(`Floor-area cap: removes 657${N}m² of floor area`);
+  });
+
+  it('AC-102 leaves the Design B caption as AC-55 words it, whatever the limits', () => {
+    const limits = { farM2: 16000, midRiseM2: 10000, roadCap: { m2: 5000, minRoadM: 12 } };
+    const cap = stage({ id: 'far-cap', removed: { value: 4000, unit: 'm2' }, capacityM2: 9000, limitM2: 5000 });
+    expect(stageCaption(cap, 'B', 'office', limits)).toBe(`Floor-area cap: removes 4,000${N}m² of floor area (the most an office may have here is 5,000${N}m²)`);
+  });
+
   // AC-58
   it('AC-58 says "No buildable area" for the height plane and the cap when nothing is left, and keeps the plain line', () => {
     expect(stageCaption(stage({ id: 'height-plane', outline: none, groundAreaM2: 0 }), 'A', 'condominium')).toBe(`${HEIGHT_PLANE_EXPLANATION} No buildable area`);
@@ -86,5 +126,45 @@ describe('stageCaption on the engine stages for plot P1 on a 12 m road', () => {
     expect(caption('A', 'height-plane')).toContain('capped at 23 m (mid-rise)');
     expect(caption('A', 'far-cap')).toContain('removes 472 m² of floor area');
     expect(caption('B', 'far-cap')).toContain('removes 9,718 m² of floor area');
+  });
+});
+
+describe('stageCaption for Design A on the engine stages', () => {
+  const plane = createPlane([100.5635, 13.7295]);
+  const caption = (widthM: number, depthM: number, roadWidthM: number, buildingType: BuildingType): string => {
+    const [w, d] = [widthM / 2, depthM / 2];
+    const plot = [
+      { x: -w, y: -d },
+      { x: w, y: -d },
+      { x: w, y: d },
+      { x: -w, y: d },
+    ].map((p) => plane.toLngLat(p));
+    const result = evaluate({ plot, roads: [{ edgeIndex: 0, widthM: roadWidthM }], buildingType });
+    if (result.status !== 'ok') throw new Error(`expected an ok result, got ${result.status}`);
+    const found = result.regimes.A.envelope.stages?.find((s) => s.id === 'far-cap');
+    if (!found) throw new Error('no far-cap stage');
+    return stageCaption(found, 'A', buildingType, floorAreaLimits(result.rules)).replace(/\u00a0/g, ' ');
+  };
+
+  // AC-102: a condominium on P1 is held by the 10,000 m² mid-rise limit.
+  it('AC-102 says a mid-rise building must stay under 10,000 m² for a condominium on P1', () => {
+    expect(caption(40, 50, 12, 'condominium')).toContain('(a mid-rise building must stay under 10,000 m²)');
+  });
+
+  // AC-102: an office on a road under 12 m is held by the 5,000 m² cap, which is not mid-rise law.
+  it('AC-102 names the 5,000 m² office road cap for an office on an 8 m road', () => {
+    const text = caption(40, 50, 8, 'office');
+    expect(text).toContain('(an office on a road under 12 m may have at most 5,000 m²)');
+    expect(text).not.toContain('mid-rise');
+  });
+
+  // AC-102: on a 1,000 m² plot the ratio allows 8,000 m², more than the seven floors of Design A can hold, so the cap does not bind
+  // and no limit is named. (The ratio can bind Design A only on a stage the engine does not produce; the synthetic stage above covers its wording.)
+  it('AC-102 says the cap is not binding for Design A on a 1,000 m² plot', () => {
+    expect(caption(25, 40, 12, 'condominium')).toBe('Floor-area cap: not binding');
+  });
+
+  it('AC-102 names the 10,000 m² mid-rise limit for an office on a 12 m road', () => {
+    expect(caption(40, 50, 12, 'office')).toContain('(a mid-rise building must stay under 10,000 m²)');
   });
 });

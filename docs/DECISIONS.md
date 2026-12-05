@@ -32,6 +32,8 @@ Why the tool is scoped and built the way it is, including the calls we made wher
 | [ADR-0026](#adr-0026-design-a-fills-its-floor-area-limit-with-the-widest-plate-that-reaches-it) | Design A fills its floor-area limit with the widest plate that reaches it | Accepted | 2026-12-04 |
 | [ADR-0027](#adr-0027-cut-line-for-the-second-release) | Cut line for the second release | Accepted | 2026-12-04 |
 | [ADR-0028](#adr-0028-threejs-not-pursued-in-the-second-release) | three.js not pursued in the second release | Accepted | 2026-12-04 |
+| [ADR-0029](#adr-0029-clicking-a-suggested-road-edge-confirms-it) | Clicking a suggested road edge confirms it | Accepted | 2026-12-05 |
+| [ADR-0030](#adr-0030-third-release-is-presentation-only) | Third release is presentation-only | Accepted | 2026-12-05 |
 
 ## ADR-0001: Model the 2013 Comprehensive Plan, not the 2026 draft
 
@@ -597,3 +599,51 @@ The project owner kept deck.gl and cancelled the three.js work for this release.
 
 ### Explicit Trade-offs Accepted
 No shadows or material effects. The compatibility shim of [ADR-0020](#adr-0020-deckgl-interleaved-on-maplibre-6-through-a-compatibility-shim) remains a risk on library upgrades.
+
+## ADR-0029: Clicking a suggested road edge confirms it
+
+Date: 2026-12-05
+Status: Accepted
+
+### Context
+When a plot closes, the tool may pre-select the edge that faces a mapped road and label it "suggested" ([ADR-0024](#adr-0024-suggested-road-edge-from-the-maps-road-lines-width-stays-typed)). Until now, clicking that edge removed it, because a click on any road edge toggles it off. A developer who agrees with the suggestion naturally clicks it to say "yes, this one", and instead loses it.
+
+### Options Considered
+- Clicking a suggested edge removes it, like any road toggle (the earlier behaviour): consistent with confirmed roads, but surprising when the suggestion is right, which is the common case.
+- Clicking a suggested edge confirms it: the edge stays a road and the "suggested" label goes.
+
+### User's Chosen Architecture
+The project owner chose the second option (AC-104). In the editor's road toggle, a click on a road edge marked as suggested keeps the road and clears its suggested flag; its road-width box stays empty for the developer to fill. A click on a confirmed road edge still removes it, as before. The road row's remove control still removes a suggested road, so the developer can still reject a wrong suggestion in one step. Clicking a different edge while an unconfirmed suggestion exists still replaces it (AC-62). The change lives in the editor reducer only; the scene, the renderer and the rules engine do not change.
+
+### Explicit Trade-offs Accepted
+- A click on a road edge now does one of two things depending on its label, so the toggle is no longer uniform. The visible "suggested" label on the road row is what tells the two apart.
+- Rejecting a suggestion by clicking the map now takes two clicks (confirm, then remove) instead of one; the road row's remove control is the one-step route.
+
+## ADR-0030: Third release is presentation-only
+
+Date: 2026-12-05
+Status: Accepted
+
+### Context
+The third release makes the results easier to read for a client and fixes a few rough edges in the interface. The rules engine, its types and the shared-link format are already frozen and covered by tests; changing them now would put the numbers and every existing shared link at risk for a release whose aim is presentation.
+
+### Options Considered
+- Add new fields to the engine result for the summary, plain-language rule text and short design names.
+- Build everything in the interface from the existing engine result, leaving the engine, its types and the link format untouched.
+
+### User's Chosen Architecture
+The project owner chose the second option. Each change, with the alternative we turned down where there was one:
+
+- **Results summary** (AC-94 to AC-97): a "What you can build" section with a Design A / Design B comparison table, built in the interface from the existing `evaluate` result: the floor-area-ratio rule's value for the plot, each design's floors, height, footprint and checklist verdict. It rebuilds only when the result changes, so typing in a road-width box keeps focus.
+- **Plain-language rules** (AC-98, AC-99): a title and one plain sentence per rule, kept in an interface map keyed by rule id. The engine's labels and legal limit text are unchanged and move behind a "Details" disclosure, closed by default. The open-space row reads each design's own requirement from that design's checklist line.
+- **Short tab labels** (AC-100): "A · Mid-rise slab" and "B · Tower" exist in the interface only; design names in the engine and on the design cards are unchanged.
+- **Point-of-interest layers hidden** (AC-103): the base map hides every style layer drawn from the points-of-interest source layer once the style has loaded; street names and the zone outline stay.
+- **Camera reframes after a road-width change** (AC-105): the camera reframes the plot 0.8 s after the last road-width change, and only when the tallest design's height moved by 3 m or more since it was last framed; a vertex drag never reframes. Rejected: reframing on every keystroke, which moves the view while the developer is still typing.
+- **Tile-failure notice** (AC-106): after the map's first load, 5 or more failed tile requests within 10 s show a non-blocking notice, hidden again when the map is next idle with no new failures. Rejected: a notice on any single failure; one failed tile still shows nothing, as in AC-87.
+
+The rules engine (`src/rules/`), its types and the shared-link format version 1 (`src/app/share-link.ts`) do not change, so every result and every existing link stays the same. No new runtime or development dependency is added.
+
+### Explicit Trade-offs Accepted
+- Plain-language rule text lives apart from the engine's limit text, so a future rule change must update both; a test that every rule id has an entry catches a missing one, but not a sentence that has drifted from the law.
+- The summary repeats figures that also appear in the design cards; both read the same result, so they cannot disagree.
+- The 3 m and 0.8 s reframe thresholds and the 5-in-10 s notice threshold are judgement calls, not measured; they live as named constants so they can be tuned.

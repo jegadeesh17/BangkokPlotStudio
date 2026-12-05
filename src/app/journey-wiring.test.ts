@@ -1,13 +1,16 @@
 // End-to-end wiring for the building type, rule stepper, road-edge suggestion, example plots and shareable link. The app is
 // mounted the way main.ts mounts it: store, frame scheduler with the real rules engine, buildScene, watchPlotClose and
 // bindShareLink, with only the animation frame and the address bar replaced. Each test names the acceptance criteria
-// (SPEC section 4b) it exercises.
+// (SPEC sections 4b and 4c) it exercises.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { evaluate, ZONE_OUTLINE } from '../rules';
 import type { BuildingType, EnvelopeStageId, EvaluateInput, Ring } from '../rules';
 import { expectOk, plotFromMetres, rectangle, TEST_ORIGIN } from '../rules/test-helpers';
 import { RecordingRenderer } from '../render/recording-renderer';
 import type { Scene } from '../render/scene-types';
+import { formatArea } from '../ui/format';
+import { floorAreaLimits, openSpaceNeeds, ruleCopy } from '../ui/rule-copy';
+import { summaryModel } from '../ui/summary';
 import { designVerdict } from '../ui/verdict';
 import { HEIGHT_PLANE_EXPLANATION, stageCaption } from '../ui/stepper';
 import { EXAMPLES, findExample } from './examples';
@@ -639,5 +642,130 @@ describe('invalid input on each journey', () => {
     app.act({ type: 'setRoadWidthText', edgeIndex: 0, text: '0' });
     expect(app.store.getState().editor.roads[0]!.error).not.toBeNull();
     expect(app.store.getState().editor.roads[0]!.widthM).toBe(12);
+  });
+});
+
+describe('results summary, plain-language rules and road-edge confirmation', () => {
+  // AC-94, AC-95, AC-99: on the Regular plot the summary table and the open-space rule quote the same designs, for each building type.
+  it.each(['condominium', 'office'] as const)('AC-94 AC-95 AC-99 the summary and the open-space rule quote the same figures in %s', (buildingType) => {
+    const example = findExample('regular')!;
+    const app = mountApp();
+    app.act({ type: 'loadPlot', vertices: example.vertices, roads: example.roads }, { type: 'setBuildingType', buildingType });
+    const result = expectOk(app.latest.result!);
+    const model = summaryModel(result, buildingType);
+    const allowed = model.allowedFloorAreaM2!;
+    // AC-94: the Regular plot's road is 12 m, so neither type has a cap and the binding limit is 8 x the plot area, from the floor area ratio rule.
+    expect(model.limitReason).toBeNull();
+    expect(Math.abs(allowed - 8 * result.plot.areaM2)).toBeLessThanOrEqual(1);
+    const regimes = ['A', 'B'] as const;
+    regimes.forEach((regime, i) => {
+      const design = result.regimes[regime].design;
+      const column = model.columns[i]!;
+      // AC-95: the table's figures are the design's own, and its share is its floor area over the allowed floor area.
+      expect(column.id).toBe(regime);
+      expect(column.floorAreaM2).toBe(design.totalFloorAreaM2);
+      expect(sumOfFloors(design.floors)).toBe(column.floorAreaM2);
+      expect(column.percentOfLimit).toBe(Math.round((design.totalFloorAreaM2 / allowed) * 100));
+      expect(column.floors).toBe(design.floors.length);
+      expect(column.heightM).toBe(design.heightM);
+      expect(column.footprintM2).toBe(design.footprintAreaM2);
+    });
+    // AC-99: each design's requirement is read from its own open-space checklist line, and the sentence quotes both.
+    const openSpace = (regime: 'A' | 'B'): number => result.regimes[regime].design.checklist.find((line) => line.ruleId === 'open-space')!.required.value;
+    const needs = openSpaceNeeds(result);
+    expect(needs).toEqual({ A: openSpace('A'), B: openSpace('B') });
+    const rule = result.rules.find((r) => r.id === 'open-space');
+    expect(rule).toBeDefined();
+    const percentOfPlot = buildingType === 'office' ? 10 : 30;
+    expect(plain(ruleCopy(rule!, needs).sentence)).toBe(
+      `Design A needs ${plain(formatArea(openSpace('A')))}, Design B needs ${plain(formatArea(openSpace('B')))} (the larger of ${percentOfPlot}% of the plot and 4% of the floor area).`,
+    );
+  });
+
+  // AC-94, AC-95, AC-102: on the Narrow road example an office is capped at 5,000 m², and the summary and the stepper both say so.
+  it('AC-94 AC-95 AC-102 an office on the Narrow road example has the 5,000 m² cap as its headline, shares against it and a caption that names it', () => {
+    const example = findExample('narrow')!;
+    const app = mountApp();
+    app.act({ type: 'loadPlot', vertices: example.vertices, roads: example.roads }, { type: 'setBuildingType', buildingType: 'office' });
+    const result = expectOk(app.latest.result!);
+    expect(result.plot.areaM2 * 8).toBeGreaterThan(5000);
+    const model = summaryModel(result, 'office');
+    expect(model.allowedFloorAreaM2).toBe(5000);
+    expect(plain(model.limitReason!)).toBe('Office on a road under 12 m: capped at 5,000 m²');
+    model.columns.forEach((column, i) => {
+      const design = result.regimes[i === 0 ? 'A' : 'B'].design;
+      expect(design.totalFloorAreaM2).toBeLessThanOrEqual(5000);
+      expect(column.percentOfLimit).toBe(Math.round((design.totalFloorAreaM2 / 5000) * 100));
+    });
+    // AC-102: Design A's floor-area cap caption names the office cap, never the mid-rise limit.
+    const stage = result.regimes.A.envelope.stages!.find((s) => s.id === 'far-cap')!;
+    const caption = plain(stageCaption(stage, 'A', 'office', floorAreaLimits(result.rules)));
+    expect(caption).toContain('(an office on a road under 12 m may have at most 5,000 m²)');
+    expect(caption).not.toContain('mid-rise');
+
+    // Widening the road to 12 m lifts the cap: the headline is the ratio again, with no reason line.
+    app.act({ type: 'setRoadWidthText', edgeIndex: example.roads[0]!.edgeIndex, text: '12' });
+    const wide = summaryModel(expectOk(app.latest.result!), 'office');
+    expect(wide.allowedFloorAreaM2).toBeCloseTo(8 * result.plot.areaM2, 0);
+    expect(wide.limitReason).toBeNull();
+  });
+
+  // AC-104, AC-61, AC-94, AC-95, AC-98: clicking a suggested edge confirms it; typing its width then gives the summary and both designs.
+  it('AC-104 AC-94 AC-95 AC-98 confirming a suggested edge and then typing its width gives the summary, both designs and the building-line figure', () => {
+    const app = mountApp({ roadLines: SOUTH_ROAD });
+    drawPlot(app, P1);
+    app.act({ type: 'toggleRoadEdge', index: 0 });
+    expect(app.store.getState().editor.roads).toEqual([{ edgeIndex: 0, widthM: null, text: '', error: null, suggested: false }]);
+    expect(app.scene.design).toBeNull();
+
+    app.act({ type: 'setRoadWidthText', edgeIndex: 0, text: '12' });
+    const result = expectOk(app.latest.result!);
+    const model = summaryModel(result, 'condominium');
+    expect(model.columns.map((c) => c.label)).toEqual(['Design A', 'Design B']);
+    expect(model.columns.map((c) => c.floorAreaM2)).toEqual([result.regimes.A.design.totalFloorAreaM2, result.regimes.B.design.totalFloorAreaM2]);
+    expect(model.allowedFloorAreaM2).not.toBeNull();
+    expect(app.scene.design).not.toBeNull();
+    // AC-98: once a width is known the building-line sentence names the distance, not the placeholder.
+    const buildingLine = result.rules.find((r) => r.id === 'building-line');
+    expect(buildingLine).toBeDefined();
+    expect(plain(ruleCopy(buildingLine!).sentence)).toMatch(/^Keep the building [\d.,]+ m back from the road boundary\.$/);
+  });
+
+  // Invalid input: a width that is not a number leaves the edge unconfirmed, and no summary or design is produced.
+  it('AC-61 AC-104 a confirmed edge with a width that is not a number shows no summary and no designs', () => {
+    const app = mountApp({ roadLines: SOUTH_ROAD });
+    drawPlot(app, P1);
+    app.act({ type: 'toggleRoadEdge', index: 0 }, { type: 'setRoadWidthText', edgeIndex: 0, text: 'wide' });
+    expect(app.store.getState().editor.roads[0]).toMatchObject({ edgeIndex: 0, text: 'wide', suggested: false });
+    expect(app.store.getState().editor.roads[0]!.error).not.toBeNull();
+    expect(app.latest.result!.status).not.toBe('ok');
+    expect(app.scene.design).toBeNull();
+  });
+
+  // AC-94, AC-95, AC-98, AC-99, AC-76, AC-77: a shared link in the unchanged version 1 format opens to the same summary and rules.
+  it('AC-94 AC-95 AC-98 AC-99 AC-77 a shared Office link opens to the same summary totals and plain rules', () => {
+    const sharer = mountApp();
+    drawPlot(sharer, P1);
+    chooseRoad(sharer, 0, '12');
+    sharer.act({ type: 'setBuildingType', buildingType: 'office' });
+    const original = expectOk(sharer.latest.result!);
+    const link = sharer.link();
+    expect(link).toMatch(/^#v=1&t=office&p=[A-Za-z0-9_-]+&r=0:12$/);
+
+    const restored = mountApp();
+    openLink(restored, link);
+    const opened = expectOk(restored.latest.result!);
+    expect(summaryModel(opened, 'office')).toEqual(summaryModel(original, 'office'));
+    const plainRules = (result: typeof original) => result.rules.map((rule) => ruleCopy(rule, openSpaceNeeds(result)));
+    expect(plainRules(opened)).toEqual(plainRules(original));
+    expect(plainRules(opened).every((copy) => copy.sentence.length > 0 && copy.title.length > 0)).toBe(true);
+  });
+
+  // Invalid input: a damaged shared link produces no result, so no summary or plain rules are shown.
+  it('AC-80 a damaged shared link gives no summary and no design', () => {
+    const restored = mountApp();
+    openLink(restored, '#v=2&t=office&p=AAAA&r=0:12');
+    expect(restored.latest.result?.status ?? null).not.toBe('ok');
+    expect(restored.scene.design).toBeNull();
   });
 });

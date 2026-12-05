@@ -194,11 +194,29 @@ describe('suggested road edge', () => {
     expect(editorReducer(closed, { type: 'suggestRoadEdge', edgeIndex: -1 })).toBe(closed);
   });
 
-  // AC-62: clicking another edge replaces the suggestion; clicking the suggested edge removes it.
-  it('AC-62 replaces the suggestion when another edge is clicked, and removes it when the suggested edge is clicked', () => {
+  // AC-62: clicking another edge replaces the suggestion.
+  it('AC-62 replaces the suggestion when another edge is clicked', () => {
     const replaced = editorReducer(suggested(), { type: 'toggleRoadEdge', index: 0 });
     expect(replaced.roads).toEqual([{ edgeIndex: 0, widthM: null, text: '', error: null, suggested: false }]);
-    expect(editorReducer(suggested(), { type: 'toggleRoadEdge', index: 2 }).roads).toEqual([]);
+  });
+
+  // AC-104: clicking the suggested edge confirms it; the width box stays empty.
+  it('AC-104 keeps the suggested edge as a road, without its label and with an empty width, when it is clicked', () => {
+    const confirmed = editorReducer(suggested(), { type: 'toggleRoadEdge', index: 2 });
+    expect(confirmed.roads).toEqual([{ edgeIndex: 2, widthM: null, text: '', error: null, suggested: false }]);
+  });
+
+  it('AC-104 removes a confirmed road when it is clicked, including one confirmed by an earlier click', () => {
+    const confirmed = editorReducer(suggested(), { type: 'toggleRoadEdge', index: 2 });
+    expect(editorReducer(confirmed, { type: 'toggleRoadEdge', index: 2 }).roads).toEqual([]);
+    const typed = editorReducer(suggested(), { type: 'setRoadWidthText', edgeIndex: 2, text: '12' });
+    expect(editorReducer(typed, { type: 'toggleRoadEdge', index: 2 }).roads).toEqual([]);
+  });
+
+  it('AC-104 removes a suggested road with the road row Remove control, and ignores an edge that is not a road', () => {
+    expect(editorReducer(suggested(), { type: 'removeRoadEdge', index: 2 }).roads).toEqual([]);
+    const state = suggested();
+    expect(editorReducer(state, { type: 'removeRoadEdge', index: 0 })).toBe(state);
   });
 
   it('keeps the suggestion until a valid width is typed on it', () => {

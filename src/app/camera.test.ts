@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Ring } from '../rules';
-import { FRAME_MAX_ZOOM, FRAME_MIN_ZOOM, FRAME_PITCH, frameTarget, polygonCentroid } from './camera';
+import { FRAME_MAX_ZOOM, FRAME_MIN_ZOOM, FRAME_PITCH, REFRAME_DELAY_MS, createReframeDebounce, frameTarget, polygonCentroid, shouldReframe } from './camera';
 import type { CameraTarget, Viewport } from './camera';
 
 // About 40 m by 50 m (2,000 m²) near Sukhumvit Soi 16 to 24.
@@ -154,5 +154,103 @@ describe('frameTarget', () => {
       expect(zoom).toBeGreaterThanOrEqual(FRAME_MIN_ZOOM);
       expect(zoom).toBeLessThanOrEqual(FRAME_MAX_ZOOM);
     }
+  });
+});
+
+describe('shouldReframe', () => {
+  it('AC-105 is true when the tallest design grew or shrank by 3 m or more', () => {
+    expect(shouldReframe(30, 33)).toBe(true);
+    expect(shouldReframe(30, 60)).toBe(true);
+    expect(shouldReframe(33, 30)).toBe(true);
+    expect(shouldReframe(120, 80)).toBe(true);
+    expect(shouldReframe(0, 45)).toBe(true);
+  });
+
+  it('AC-105 is false for a change under 3 m, in either direction', () => {
+    expect(shouldReframe(30, 30)).toBe(false);
+    expect(shouldReframe(30, 32.9)).toBe(false);
+    expect(shouldReframe(32.9, 30)).toBe(false);
+  });
+
+  it('AC-105 is false for a height that is not a finite number', () => {
+    expect(shouldReframe(30, Number.NaN)).toBe(false);
+    expect(shouldReframe(Number.POSITIVE_INFINITY, 30)).toBe(false);
+  });
+});
+
+describe('createReframeDebounce', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  const setup = (tallest: number | null) => {
+    const state = { tallest };
+    const reframe = vi.fn();
+    const debounce = createReframeDebounce({ tallestNow: () => state.tallest, reframe });
+    return { state, reframe, debounce };
+  };
+
+  it('AC-105 reframes 0.8 s after the last width change when the height moved by 3 m or more', () => {
+    const { state, reframe, debounce } = setup(30);
+    debounce.framed(30);
+    state.tallest = 45;
+    debounce.widthChanged();
+    vi.advanceTimersByTime(REFRAME_DELAY_MS - 1);
+    expect(reframe).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(reframe).toHaveBeenCalledTimes(1);
+  });
+
+  it('AC-105 restarts the wait on every further width change and reframes once', () => {
+    const { state, reframe, debounce } = setup(30);
+    debounce.framed(30);
+    state.tallest = 40;
+    debounce.widthChanged();
+    vi.advanceTimersByTime(500);
+    state.tallest = 50;
+    debounce.widthChanged();
+    vi.advanceTimersByTime(500);
+    expect(reframe).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(300);
+    expect(reframe).toHaveBeenCalledTimes(1);
+  });
+
+  it('AC-105 does not reframe for a change under 3 m, measured from the height last framed', () => {
+    const { state, reframe, debounce } = setup(30);
+    debounce.framed(30);
+    state.tallest = 32;
+    debounce.widthChanged();
+    vi.advanceTimersByTime(2000);
+    expect(reframe).not.toHaveBeenCalled();
+  });
+
+  it('AC-105 measures from the last framed height, not from the previous width change', () => {
+    const { state, reframe, debounce } = setup(30);
+    debounce.framed(30);
+    state.tallest = 32;
+    debounce.widthChanged();
+    vi.advanceTimersByTime(1000);
+    state.tallest = 34;
+    debounce.widthChanged();
+    vi.advanceTimersByTime(1000);
+    expect(reframe).toHaveBeenCalledTimes(1);
+  });
+
+  it('AC-105 never reframes without a width change, so dragging a plot corner does not reframe', () => {
+    const { state, reframe } = setup(30);
+    state.tallest = 90;
+    vi.advanceTimersByTime(5000);
+    expect(reframe).not.toHaveBeenCalled();
+  });
+
+  it('AC-105 does nothing when there is no result to frame, or after it is cancelled', () => {
+    const none = setup(null);
+    none.debounce.widthChanged();
+    vi.advanceTimersByTime(2000);
+    expect(none.reframe).not.toHaveBeenCalled();
+    const cancelled = setup(80);
+    cancelled.debounce.widthChanged();
+    cancelled.debounce.cancel();
+    vi.advanceTimersByTime(2000);
+    expect(cancelled.reframe).not.toHaveBeenCalled();
   });
 });

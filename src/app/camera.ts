@@ -152,3 +152,65 @@ export function frameTarget(ring: Ring, heightM: number, viewport: Viewport): Ca
   const zoom = Math.min(FRAME_MAX_ZOOM, Math.max(FRAME_MIN_ZOOM, Math.min(widthZoom, heightZoom)));
   return { center, zoom, pitch: FRAME_PITCH, offsetY: Math.round(centringOffset(zoom)) };
 }
+
+/** How much the tallest design's height must change, in metres, before the camera reframes the plot (AC-105). */
+export const REFRAME_MIN_CHANGE_M = 3;
+/** How long the road width must stay unchanged before the camera reframes (AC-105). */
+export const REFRAME_DELAY_MS = 800;
+
+/** True when the tallest design's height moved by 3 m or more in either direction, so the framed view no longer fits. */
+export function shouldReframe(prevTallestM: number, nextTallestM: number): boolean {
+  if (!Number.isFinite(prevTallestM) || !Number.isFinite(nextTallestM)) return false;
+  // The small allowance keeps a change of exactly 3 m from being lost to floating-point rounding.
+  return Math.abs(nextTallestM - prevTallestM) >= REFRAME_MIN_CHANGE_M - 1e-9;
+}
+
+/** The part of the timer API the debounce uses; tests pass a fake. */
+export interface ReframeTimers {
+  setTimeout(callback: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+}
+
+export interface ReframeDebounce {
+  /** A road width changed: restarts the wait. A drag of a plot corner never calls this, so it never reframes. */
+  widthChanged(): void;
+  /** The camera was framed on a plot whose tallest design was `tallestM`; later changes are measured from here. */
+  framed(tallestM: number): void;
+  /** Drops a pending reframe, for example when the plot is cleared. */
+  cancel(): void;
+}
+
+/**
+ * Reframes the camera once the road width has stopped changing for `REFRAME_DELAY_MS`, if the tallest design's height then
+ * differs by 3 m or more from the height last framed (AC-105). `tallestNow` gives the current height, or null while there
+ * is no result to frame; `reframe` does the framing and is expected to report it back through `framed`.
+ */
+export function createReframeDebounce(options: {
+  tallestNow: () => number | null;
+  reframe: () => void;
+  timers?: ReframeTimers;
+  delayMs?: number;
+}): ReframeDebounce {
+  const timers: ReframeTimers = options.timers ?? { setTimeout: (cb, ms) => setTimeout(cb, ms), clearTimeout: (handle) => clearTimeout(handle as number) };
+  const delayMs = options.delayMs ?? REFRAME_DELAY_MS;
+  let lastFramedM = 0;
+  let pending: unknown = null;
+  const cancel = (): void => {
+    if (pending !== null) timers.clearTimeout(pending);
+    pending = null;
+  };
+  return {
+    widthChanged() {
+      cancel();
+      pending = timers.setTimeout(() => {
+        pending = null;
+        const tallestM = options.tallestNow();
+        if (tallestM !== null && shouldReframe(lastFramedM, tallestM)) options.reframe();
+      }, delayMs);
+    },
+    framed(tallestM) {
+      lastFramedM = tallestM;
+    },
+    cancel,
+  };
+}
