@@ -1540,6 +1540,18 @@ async function checkShareLink(browser) {
   check(JSON.stringify(await results(fresh)) === JSON.stringify(original), 'the plot, road, width, type and results stay as they were after the damaged link (AC-80)');
   check((await eventually(() => addressHash(fresh), (h) => h === hash, 5_000)) === hash, 'the address goes back to the link of the plot that is still shown (AC-80)');
   check(consoleErrors.length === errorsBeforePaste, 'no console or page error from the damaged link (AC-80)');
+
+  // AC-108: a link for a different plot pasted into the same tab closes every rule Details the user had opened.
+  const openDetails = () => fresh.locator('#panel details.rule-details[open]').count();
+  await fresh.locator('.rule .rule-details summary').nth(2).click();
+  check((await openDetails()) === 1, 'a rule Details is open before another plot link is pasted (AC-108)');
+  const otherPlot = linkFragment([[-25, -25], [25, -25], [25, 25], [-25, 25]].map(metresToLngLat), 'condominium', '0:12');
+  await fresh.evaluate((fragment) => {
+    window.location.hash = fragment;
+  }, otherPlot);
+  const other = await eventually(() => fresh.locator('.step .facts dd').first().innerText().then(flat), (area) => area !== original.plotArea, 5_000);
+  check(/^2,50\d m²/.test(other), `the pasted link shows the other plot (${other}) (AC-108)`);
+  check((await fresh.locator('#panel .rule .rule-details').count()) > 0 && (await openDetails()) === 0, 'after the other plot link is pasted, no rule Details is open (AC-108)');
   await page.context().close();
   await fresh.context().close();
 

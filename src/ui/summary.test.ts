@@ -3,6 +3,8 @@ import { evaluate } from '../rules';
 import type { BuildingType, CheckLine, EvaluateResult } from '../rules';
 import { FIXTURE_INPUT, FIXTURE_RESULT } from '../rules/fixture';
 import { createPlane } from '../rules/geo/local-plane';
+import { findExample } from '../app/examples';
+import { formatArea, formatMetres } from './format';
 import { buildSummary, summaryModel } from './summary';
 
 type Ok = Extract<EvaluateResult, { status: 'ok' }>;
@@ -237,5 +239,61 @@ describe('buildSummary', () => {
     const root = build(noFar);
     expect(root.all('p')).toHaveLength(0);
     expect(rowByName(root, 'Floor area')?.children[1].textContent).toBe(`9,793${N}m²`);
+  });
+});
+
+// AC-107: the Corner plot example has no room for a Design B floor, so its column shows dashes and the other column is unchanged.
+describe('a design with no floors', () => {
+  const DASH = '–';
+  const globals = globalThis as { document?: unknown };
+  let saved: unknown;
+  beforeAll(() => {
+    saved = globals.document;
+    globals.document = fakeDocument;
+  });
+  afterAll(() => {
+    globals.document = saved;
+  });
+
+  function cornerPlot(buildingType: BuildingType): Ok {
+    const example = findExample('corner')!;
+    const result = evaluate({ plot: example.vertices, roads: example.roads, buildingType });
+    if (result.status !== 'ok') throw new Error(`expected an ok result, got ${result.status}`);
+    return result;
+  }
+
+  const rowByName = (root: FakeNode, name: string) => root.all('tbody')[0].children.find((tr) => tr.children[0].textContent === name)!;
+
+  it.each(['condominium', 'office'] as const)('AC-107 shows an en dash for every figure of Design B in the Corner plot example (%s)', (buildingType) => {
+    const result = cornerPlot(buildingType);
+    expect(result.regimes.B.design.floors).toHaveLength(0);
+    const root = buildSummary(result, buildingType) as unknown as FakeNode;
+    for (const name of ['Floor area', 'Floors', 'Height', 'Footprint']) {
+      // The whole cell is the dash: no "0 m²", no "0% of the limit".
+      expect(rowByName(root, name).children[2].textContent, name).toBe(DASH);
+    }
+  });
+
+  it.each(['condominium', 'office'] as const)('AC-107 keeps Design B Result as Fail with its reason, and leaves Design A and the headline unchanged (%s)', (buildingType) => {
+    const result = cornerPlot(buildingType);
+    const root = buildSummary(result, buildingType) as unknown as FakeNode;
+    const model = summaryModel(result, buildingType);
+    const [a, b] = model.columns;
+    expect(b.pass).toBe(false);
+    expect(b.reason.length).toBeGreaterThan(0);
+    expect(rowByName(root, 'Result').children[2].textContent).toBe(`Fail${b.reason}`);
+    // Design A still has floors, so its column shows numbers.
+    expect(a.floors).toBeGreaterThan(0);
+    expect(rowByName(root, 'Floor area').children[1].textContent).toBe(`${formatArea(a.floorAreaM2)}${a.percentOfLimit}% of the limit`);
+    expect(rowByName(root, 'Floors').children[1].textContent).toBe(String(a.floors));
+    expect(rowByName(root, 'Height').children[1].textContent).toBe(formatMetres(a.heightM));
+    expect(rowByName(root, 'Footprint').children[1].textContent).toBe(formatArea(a.footprintM2));
+    expect(root.all('p')[0].textContent).toBe(`Up to ${formatArea(model.allowedFloorAreaM2!)} of floor area on this plot`);
+  });
+
+  // Invalid input: a design that has floors never shows a dash, even with a zero-sized figure in the fixture.
+  it('AC-107 shows numbers, not dashes, for a design that has floors', () => {
+    const root = buildSummary(ok, 'condominium') as unknown as FakeNode;
+    expect(root.textContent).not.toContain(DASH);
   });
 });

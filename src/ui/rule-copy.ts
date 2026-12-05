@@ -12,10 +12,13 @@ export interface RuleCopy {
   sentence: string;
 }
 
-/** The open space each design must provide, in m², read from that design's own checklist (AC-99). */
+/**
+ * The open space each design must provide, in m², read from that design's own checklist (AC-99). A design with no floors has
+ * no open-space line, so it needs none: null.
+ */
 export interface OpenSpaceNeeds {
-  A: number;
-  B: number;
+  A: number | null;
+  B: number | null;
 }
 
 /** Stands in for the distance in the building-line sentence until a road width has been entered. */
@@ -79,19 +82,20 @@ export function bindingLimit(limits: FloorAreaLimits, limitM2: number): BindingL
   return null;
 }
 
-/** Each design's required open space from the 'open-space' checklist line; null when either design has no such line. */
-export function openSpaceNeeds(result: OkResult): OpenSpaceNeeds | null {
+/** Each design's required open space from its 'open-space' checklist line; null for a design that has no such line because it has no floors. */
+export function openSpaceNeeds(result: OkResult): OpenSpaceNeeds {
   const need = (regime: 'A' | 'B'): number | null => result.regimes[regime].design.checklist.find((line) => line.ruleId === 'open-space')?.required.value ?? null;
-  const a = need('A');
-  const b = need('B');
-  return a === null || b === null ? null : { A: a, B: b };
+  return { A: need('A'), B: need('B') };
 }
 
 function openSpaceSentence(rule: RuleLine, needs: OpenSpaceNeeds | null): string {
   const shares = OPEN_SPACE_LIMIT.exec(rule.limit);
-  // Without a design's figures, or without shares to quote, the engine's own wording is the honest answer.
+  // Without a result, or without shares to quote, the engine's own wording is the honest answer.
   if (!needs || !shares) return `${superscriptUnits(rule.limit)}.`;
-  return `Design A needs ${formatArea(needs.A)}, Design B needs ${formatArea(needs.B)} (the larger of ${shares[1]}% of the plot and ${shares[2]}% of the floor area).`;
+  const share = `(the larger of ${shares[1]}% of the plot and ${shares[2]}% of the floor area)`;
+  if (needs.A === null && needs.B === null) return `Neither design has floors, so neither needs open space ${share}.`;
+  const design = (label: string, m2: number | null): string => (m2 === null ? `${label} has no floors and needs none` : `${label} needs ${formatArea(m2)}`);
+  return `${design('Design A', needs.A)}, ${design('Design B', needs.B)} ${share}.`;
 }
 
 /** "twice" for the slope the rule has today, otherwise "n times", so the sentence stays true if the slope changes. */

@@ -180,6 +180,8 @@ function openLink(hash: string): void {
   const decoded = decodeShareHash(hash, evaluate);
   if (decoded.ok) {
     frameOnNextFrame = true;
+    // The new plot's results start with every rule Details closed, as after clearing the plot or loading an example (AC-108).
+    panel.closeRuleDetails();
     const { vertices, roads, buildingType } = decoded.state;
     store.dispatch({ type: 'loadPlot', vertices, roads, buildingType });
     return;

@@ -11,6 +11,8 @@ type OkResult = Extract<EvaluateResult, { status: 'ok' }>;
 
 export interface SummaryColumn {
   id: Design['id'];
+  /** False when the design has no floors (AC-25, AC-84): the table then shows a dash instead of its figures. */
+  hasFloors: boolean;
   /** "Design A" or "Design B": the short label used in the table header. */
   label: string;
   floorAreaM2: number;
@@ -44,6 +46,7 @@ function column(design: Design, buildable: boolean, buildingType: BuildingType, 
   const reason = verdict.pass ? '' : capitalise(superscriptUnits(verdict.text.replace(VERDICT_PREFIX, '')));
   return {
     id: design.id,
+    hasFloors: design.floors.length > 0,
     label: `Design ${design.id}`,
     floorAreaM2: design.totalFloorAreaM2,
     percentOfLimit: allowedM2 !== null && allowedM2 > 0 ? Math.round((design.totalFloorAreaM2 / allowedM2) * 100) : null,
@@ -54,6 +57,9 @@ function column(design: Design, buildable: boolean, buildingType: BuildingType, 
     reason,
   };
 }
+
+/** What the table shows in place of a figure that a design with no floors does not have (an en dash). */
+const NO_FIGURE = '–';
 
 const TYPE_LABELS: Record<BuildingType, string> = { condominium: 'Condominium', office: 'Office' };
 
@@ -102,7 +108,7 @@ export function buildSummary(result: OkResult, buildingType: BuildingType): HTML
   const [a, b] = model.columns;
   const cells = (render: (c: SummaryColumn) => HTMLElement): HTMLElement[] => model.columns.map(render);
   const row = (name: string, render: (c: SummaryColumn) => HTMLElement): HTMLElement => h('tr', {}, h('th', { scope: 'row' }, name), ...cells(render));
-  const plain = (text: (c: SummaryColumn) => string) => (c: SummaryColumn) => h('td', { class: 'num' }, text(c));
+  const plain = (text: (c: SummaryColumn) => string) => (c: SummaryColumn) => h('td', { class: 'num' }, c.hasFloors ? text(c) : NO_FIGURE);
 
   return h(
     'section',
@@ -120,7 +126,9 @@ export function buildSummary(result: OkResult, buildingType: BuildingType): HTML
         'tbody',
         {},
         row('Floor area', (c) =>
-          h('td', { class: 'num' }, h('span', { class: 'summary-value' }, formatArea(c.floorAreaM2)), c.percentOfLimit !== null && h('span', { class: 'summary-share' }, `${c.percentOfLimit}% of the limit`)),
+          c.hasFloors
+            ? h('td', { class: 'num' }, h('span', { class: 'summary-value' }, formatArea(c.floorAreaM2)), c.percentOfLimit !== null && h('span', { class: 'summary-share' }, `${c.percentOfLimit}% of the limit`))
+            : h('td', { class: 'num' }, NO_FIGURE),
         ),
         row('Floors', plain((c) => String(c.floors))),
         row('Height', plain((c) => formatMetres(c.heightM))),

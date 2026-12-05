@@ -87,6 +87,15 @@ describe('module boundaries', () => {
       .filter((path) => path !== 'render/deck-renderer.ts');
     expect(offenders).toEqual([]);
   });
+
+  // Polygon operations stay inside the engine, so the app and render layers cannot grow their own geometry (ADR-0031).
+  it('only files under src/rules import clipper2-ts', () => {
+    const importsClipper = (s: Source): boolean => s.imports.some((spec) => spec === 'clipper2-ts' || spec.startsWith('clipper2-ts/'));
+    // The rule has something to check: the engine does use the library.
+    expect(sources.filter(inRules).some(importsClipper)).toBe(true);
+    const offenders = sources.filter((s) => !inRules(s) && importsClipper(s)).map((s) => s.path);
+    expect(offenders).toEqual([]);
+  });
 });
 
 // Stand-in code is deleted in the change that lands its replacement (docs/ARCHITECTURE.md, "Stand-in code to delete"):

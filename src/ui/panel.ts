@@ -16,6 +16,8 @@ import { designLabel, designVerdict, tooSmallMessage } from './verdict';
 
 export interface Panel {
   render(frame: Frame): void;
+  /** Closes every rule "Details" disclosure the user has opened: a new plot starts with all of them closed (AC-108). */
+  closeRuleDetails(): void;
 }
 
 type Dispatch = (action: AppAction) => void;
@@ -343,6 +345,11 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
   }
 
   return {
+    closeRuleDetails() {
+      openRules.clear();
+      // The results stay as they are when the new plot gives the same ones, so close what is on screen as well.
+      for (const details of root.querySelectorAll<HTMLDetailsElement>('details.rule-details[open]')) details.open = false;
+    },
     render({ state, result, error }) {
       syncBuildingType(state.buildingType);
       renderStep(state, result, error);
