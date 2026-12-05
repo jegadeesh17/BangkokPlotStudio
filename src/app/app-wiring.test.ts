@@ -1,5 +1,5 @@
 // End-to-end wiring: the store, the frame scheduler, the real rules engine, buildScene and the renderer
-// seam, driven the way main.ts drives them. Only the animation frame is replaced, by a queue the test runs by hand.
+// interface, driven the way main.ts drives them. Only the animation frame is replaced, by a queue the test runs by hand.
 // Each test names the acceptance criteria (SPEC section 4) it exercises.
 import { describe, expect, it } from 'vitest';
 import { MAP_SETTINGS } from '../config';
@@ -12,6 +12,7 @@ import { buildScene } from './scene';
 import { createScheduler } from './scheduler';
 import type { Frame } from './scheduler';
 import { createStore } from './store';
+import { chooseRoad, createFrameQueue, drawPlot } from './test-helpers';
 import type { AppAction, Store } from './store';
 
 interface App {
@@ -26,14 +27,13 @@ interface App {
   readonly scene: Scene;
 }
 
-/** The same wiring as main.ts: store, scheduler (with the real engine), buildScene and the renderer seam. */
+/** The same wiring as main.ts: store, scheduler (with the real engine), buildScene and the renderer interface. */
 function mountApp(): App {
   const store = createStore();
   const renderer = new RecordingRenderer();
   const frames: Frame[] = [];
   const engineInputs: EvaluateInput[] = [];
-  const queued: { id: number; run: () => void }[] = [];
-  let nextId = 1;
+  const frameQueue = createFrameQueue();
   const scheduler = createScheduler({
     store,
     onFrame: (frame) => {
@@ -44,15 +44,8 @@ function mountApp(): App {
       engineInputs.push(input);
       return evaluate(input);
     },
-    requestFrame: (run) => {
-      const id = nextId++;
-      queued.push({ id, run });
-      return id;
-    },
-    cancelFrame: (id) => {
-      const at = queued.findIndex((q) => q.id === id);
-      if (at >= 0) queued.splice(at, 1);
-    },
+    requestFrame: frameQueue.requestFrame,
+    cancelFrame: frameQueue.cancelFrame,
   });
   scheduler.flush();
   return {
@@ -62,7 +55,7 @@ function mountApp(): App {
     engineInputs,
     act(...actions) {
       for (const action of actions) store.dispatch(action);
-      while (queued.length > 0) queued.shift()!.run();
+      frameQueue.flush();
     },
     get latest() {
       return frames[frames.length - 1]!;
@@ -71,14 +64,6 @@ function mountApp(): App {
       return renderer.lastScene!;
     },
   };
-}
-
-function drawPlot(app: App, ring: Ring): void {
-  app.act(...ring.map((point): AppAction => ({ type: 'addVertex', point })), { type: 'closePlot' });
-}
-
-function chooseRoad(app: App, edgeIndex: number, widthText: string): void {
-  app.act({ type: 'toggleRoadEdge', index: edgeIndex }, { type: 'setRoadWidthText', edgeIndex, text: widthText });
 }
 
 /** A point of the plot in metres from the map centre, as a longitude/latitude pair. */

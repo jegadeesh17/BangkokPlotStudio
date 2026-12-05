@@ -20,10 +20,11 @@ import { toEvaluateInput } from './input';
 import { buildScene } from './scene';
 import { createScheduler } from './scheduler';
 import type { Frame } from './scheduler';
-import { bindShareLink, decodeShareHash, linkFailedMessage } from './share-link';
+import { bindShareLink } from './share-link';
 import type { AddressBar } from './share-link';
 import { createStore } from './store';
 import type { AppAction, Store } from './store';
+import { createFrameQueue, openLink, plain, plotActions } from './test-helpers';
 
 type Ok = Extract<EvaluateResult, { status: 'ok' }>;
 
@@ -51,8 +52,7 @@ function mountApp(): App {
   const store = createStore();
   const renderer = new RecordingRenderer();
   const frames: Frame[] = [];
-  const queued: { id: number; run: () => void }[] = [];
-  let nextId = 1;
+  const frameQueue = createFrameQueue();
   let shownLines: string[] = [];
   let shownPending = false;
   let roadEdges: number[] = [];
@@ -86,15 +86,8 @@ function mountApp(): App {
       }
       whatIf.update(frame.result?.status === 'ok' ? toEvaluateInput(frame.state) : null);
     },
-    requestFrame: (run) => {
-      const id = nextId++;
-      queued.push({ id, run });
-      return id;
-    },
-    cancelFrame: (id) => {
-      const at = queued.findIndex((q) => q.id === id);
-      if (at >= 0) queued.splice(at, 1);
-    },
+    requestFrame: frameQueue.requestFrame,
+    cancelFrame: frameQueue.cancelFrame,
   });
   let fragment = '';
   const address: AddressBar = {
@@ -111,7 +104,7 @@ function mountApp(): App {
     renderer,
     act(...actions) {
       for (const action of actions) store.dispatch(action);
-      while (queued.length > 0) queued.shift()!.run();
+      frameQueue.flush();
     },
     settle() {
       vi.advanceTimersByTime(1_000);
@@ -137,24 +130,6 @@ function mountApp(): App {
     },
   };
 }
-
-/** Opens a link the way main.ts does: a good one loads its plot, a damaged one shows the fallback message. */
-function openLink(app: App, hash: string): void {
-  const decoded = decodeShareHash(hash, evaluate);
-  if (decoded.ok) {
-    const { vertices, roads, buildingType } = decoded.state;
-    app.act({ type: 'loadPlot', vertices, roads, buildingType });
-    return;
-  }
-  app.act({ type: 'showNotice', text: linkFailedMessage(app.store.getState().editor.vertices.length > 0) });
-}
-
-function drawPlot(ring: Ring): AppAction[] {
-  return [...ring.map((point): AppAction => ({ type: 'addVertex', point })), { type: 'closePlot' }];
-}
-
-/** The formatters put a non-breaking space before the unit; assertions compare plain text. */
-const plain = (text: string): string => text.replace(/ /g, ' ');
 
 /** The plot's centre, used as the local plane origin when measuring a drawn shape. */
 function centreOf(ring: Ring): LngLat {
@@ -186,7 +161,7 @@ describe('road-width slider into the what-if lines and the summary (AC-111, AC-1
   // AC-111, AC-116: the slider writes the same text as typing, so the 12 m line follows the slider and disappears at 12 m.
   it('AC-111 AC-116 moving the slider to 12 m removes the 12 m road line, and moving it to 10.5 m brings it back against 10.5 m', () => {
     const app = mountApp();
-    app.act(...drawPlot(P1), { type: 'toggleRoadEdge', index: 0 }, { type: 'setRoadWidthText', edgeIndex: 0, text: '8' }, { type: 'setBuildingType', buildingType: 'office' });
+    app.act(...plotActions(P1), { type: 'toggleRoadEdge', index: 0 }, { type: 'setRoadWidthText', edgeIndex: 0, text: '8' }, { type: 'setBuildingType', buildingType: 'office' });
     app.settle();
     expect(app.lines.map(plain)).toContain('On a 12 m road: up to 16,000 m² (now 5,000 m²).');
 
@@ -206,14 +181,14 @@ describe('road-width slider into the what-if lines and the summary (AC-111, AC-1
   // AC-111, AC-122: a slider value reaches the page address, so the link opens to the same road.
   it('AC-111 the slider value is written to the page address as the road width', () => {
     const app = mountApp();
-    app.act(...drawPlot(P1), { type: 'toggleRoadEdge', index: 0 }, { type: 'setRoadWidthText', edgeIndex: 0, text: '10.5' });
+    app.act(...plotActions(P1), { type: 'toggleRoadEdge', index: 0 }, { type: 'setRoadWidthText', edgeIndex: 0, text: '10.5' });
     expect(app.link()).toContain('r=0:10.5');
   });
 
   // AC-113, invalid input: a rejected width keeps the previous results and the previous lines, and asks the runner for nothing.
   it('AC-113 a rejected width keeps the previous lines and the previous results', () => {
     const app = mountApp();
-    app.act(...drawPlot(P1), { type: 'toggleRoadEdge', index: 0 }, { type: 'setRoadWidthText', edgeIndex: 0, text: '8' }, { type: 'setBuildingType', buildingType: 'office' });
+    app.act(...plotActions(P1), { type: 'toggleRoadEdge', index: 0 }, { type: 'setRoadWidthText', edgeIndex: 0, text: '8' }, { type: 'setBuildingType', buildingType: 'office' });
     app.settle();
     const before = app.lines.map(plain);
     const resultBefore = app.latest.result;
@@ -229,7 +204,7 @@ describe('road-width slider into the what-if lines and the summary (AC-111, AC-1
   // AC-113, invalid input: a width outside the slider's range but accepted by the width rule is used as typed; the slider end is only a position.
   it('AC-113 a width of 2 m typed in the box is used by the results and the what-if input, not clamped to the slider end', () => {
     const app = mountApp();
-    app.act(...drawPlot(P1), { type: 'toggleRoadEdge', index: 0 }, { type: 'setRoadWidthText', edgeIndex: 0, text: '2' });
+    app.act(...plotActions(P1), { type: 'toggleRoadEdge', index: 0 }, { type: 'setRoadWidthText', edgeIndex: 0, text: '2' });
     app.settle();
     expect(app.latest.state.editor.roads[0]).toMatchObject({ widthM: 2, error: null });
     expect(JSON.parse(app.deliveredKey!).roads).toEqual([{ edgeIndex: 0, widthM: 2 }]);
@@ -238,7 +213,7 @@ describe('road-width slider into the what-if lines and the summary (AC-111, AC-1
   // AC-122: applying the change a line describes gives the figures it stated, through the same wiring the user sees.
   it('AC-122 applying the 12 m line by moving the slider gives the summary the allowed floor area the line stated', () => {
     const app = mountApp();
-    app.act(...drawPlot(P1), { type: 'toggleRoadEdge', index: 0 }, { type: 'setRoadWidthText', edgeIndex: 0, text: '8' }, { type: 'setBuildingType', buildingType: 'office' });
+    app.act(...plotActions(P1), { type: 'toggleRoadEdge', index: 0 }, { type: 'setRoadWidthText', edgeIndex: 0, text: '8' }, { type: 'setBuildingType', buildingType: 'office' });
     app.settle();
     const stated = app.lines.map(plain).find((line) => line.startsWith('On a 12 m road'));
     expect(stated).toBe('On a 12 m road: up to 16,000 m² (now 5,000 m²).');
@@ -296,7 +271,7 @@ describe('what-if lines while the input changes (AC-123)', () => {
   // AC-123: a building-type change clears the earlier lines at once; they are never shown for the type the user has just left.
   it('AC-123 switching the building type clears the lines at once and the new set arrives within a second', () => {
     const app = mountApp();
-    app.act(...drawPlot(P1), { type: 'toggleRoadEdge', index: 0 }, { type: 'setRoadWidthText', edgeIndex: 0, text: '8' }, { type: 'setBuildingType', buildingType: 'office' });
+    app.act(...plotActions(P1), { type: 'toggleRoadEdge', index: 0 }, { type: 'setRoadWidthText', edgeIndex: 0, text: '8' }, { type: 'setBuildingType', buildingType: 'office' });
     app.settle();
     expect(app.lines.map(plain).some((line) => line.startsWith('As a condominium'))).toBe(true);
 
@@ -314,7 +289,7 @@ describe('what-if lines while the input changes (AC-123)', () => {
   // AC-123: while a width is typed or dragged the earlier lines stay, marked as updating, and are replaced by the new set.
   it('AC-123 changing the road width keeps the earlier lines marked as updating until the new set arrives', () => {
     const app = mountApp();
-    app.act(...drawPlot(P1), { type: 'toggleRoadEdge', index: 0 }, { type: 'setRoadWidthText', edgeIndex: 0, text: '8' }, { type: 'setBuildingType', buildingType: 'office' });
+    app.act(...plotActions(P1), { type: 'toggleRoadEdge', index: 0 }, { type: 'setRoadWidthText', edgeIndex: 0, text: '8' }, { type: 'setBuildingType', buildingType: 'office' });
     app.settle();
     const earlier = app.lines;
     expect(earlier.length).toBeGreaterThan(0);
@@ -333,7 +308,7 @@ describe('what-if lines while the input changes (AC-123)', () => {
   // AC-123, invalid input: a type change after a width change that has not settled still clears everything.
   it('AC-123 switching the building type while the lines are still updating clears them', () => {
     const app = mountApp();
-    app.act(...drawPlot(P1), { type: 'toggleRoadEdge', index: 0 }, { type: 'setRoadWidthText', edgeIndex: 0, text: '8' }, { type: 'setBuildingType', buildingType: 'office' });
+    app.act(...plotActions(P1), { type: 'toggleRoadEdge', index: 0 }, { type: 'setRoadWidthText', edgeIndex: 0, text: '8' }, { type: 'setBuildingType', buildingType: 'office' });
     app.settle();
     app.act({ type: 'setRoadWidthText', edgeIndex: 0, text: '9' });
     expect(app.pending).toBe(true);
@@ -346,7 +321,7 @@ describe('what-if lines while the input changes (AC-123)', () => {
 describe('what-if lines name the road on a plot with two roads (AC-116, AC-117)', () => {
   it('AC-116 the 12 m line starts with the title of the wider road, whichever of the two it is', () => {
     const app = mountApp();
-    app.act(...drawPlot(P1), { type: 'toggleRoadEdge', index: 0 }, { type: 'toggleRoadEdge', index: 1 }, { type: 'setBuildingType', buildingType: 'office' });
+    app.act(...plotActions(P1), { type: 'toggleRoadEdge', index: 0 }, { type: 'toggleRoadEdge', index: 1 }, { type: 'setBuildingType', buildingType: 'office' });
     app.act({ type: 'setRoadWidthText', edgeIndex: 0, text: '6' }, { type: 'setRoadWidthText', edgeIndex: 1, text: '8' });
     app.settle();
     expect(app.lines.map(plain)).toContain('Road 2 at 12 m: up to 16,000 m² (now 5,000 m²).');
@@ -372,7 +347,7 @@ describe('open space follows the slider and the building type (AC-124, AC-125, A
   // AC-125: moving the slider from 8 m to 12 m changes the office's Design A footprint, and the drawn open space follows the engine's figure.
   it('AC-125 AC-124 moving the slider from 8 m to 12 m redraws the open space for the new design', () => {
     const app = mountApp();
-    app.act(...drawPlot(P1), { type: 'toggleRoadEdge', index: 0 }, { type: 'setRoadWidthText', edgeIndex: 0, text: '8' }, { type: 'setBuildingType', buildingType: 'office' });
+    app.act(...plotActions(P1), { type: 'toggleRoadEdge', index: 0 }, { type: 'setRoadWidthText', edgeIndex: 0, text: '8' }, { type: 'setBuildingType', buildingType: 'office' });
     const at8 = drawnOpenSpace(app);
     expect(Math.abs(at8 - shownDesign(app).openSpaceM2)).toBeLessThanOrEqual(1);
 
@@ -387,7 +362,7 @@ describe('open space follows the slider and the building type (AC-124, AC-125, A
   // AC-125: switching the building type redraws the open space for the same design, from the other type's engine figure.
   it('AC-125 switching the building type from condominium to office redraws the open space', () => {
     const app = mountApp();
-    app.act(...drawPlot(P1), { type: 'toggleRoadEdge', index: 0 }, { type: 'setRoadWidthText', edgeIndex: 0, text: '12' });
+    app.act(...plotActions(P1), { type: 'toggleRoadEdge', index: 0 }, { type: 'setRoadWidthText', edgeIndex: 0, text: '12' });
     const condo = drawnOpenSpace(app);
     expect(Math.abs(condo - shownDesign(app).openSpaceM2)).toBeLessThanOrEqual(1);
     app.act({ type: 'setBuildingType', buildingType: 'office' });
@@ -401,7 +376,7 @@ describe('open space follows the slider and the building type (AC-124, AC-125, A
   // AC-126, invalid input: a road edge with no width (just confirmed, box empty) draws no open space; typing a width draws it.
   it('AC-126 a road edge with no width draws no open space, and a typed width draws it', () => {
     const app = mountApp();
-    app.act(...drawPlot(P1), { type: 'toggleRoadEdge', index: 0 });
+    app.act(...plotActions(P1), { type: 'toggleRoadEdge', index: 0 });
     expect(app.scene.openSpace ?? null).toBeNull();
     app.act({ type: 'setRoadWidthText', edgeIndex: 0, text: '12' });
     expect(app.scene.openSpace ?? null).not.toBeNull();
@@ -410,7 +385,7 @@ describe('open space follows the slider and the building type (AC-124, AC-125, A
   // AC-113, AC-126, invalid input: an emptied box is a rejected width, so the last valid width and its open space stay on screen.
   it('AC-113 AC-126 emptying a width box keeps the last valid width and its open space', () => {
     const app = mountApp();
-    app.act(...drawPlot(P1), { type: 'toggleRoadEdge', index: 0 }, { type: 'setRoadWidthText', edgeIndex: 0, text: '12' });
+    app.act(...plotActions(P1), { type: 'toggleRoadEdge', index: 0 }, { type: 'setRoadWidthText', edgeIndex: 0, text: '12' });
     const before = drawnOpenSpace(app);
     app.act({ type: 'setRoadWidthText', edgeIndex: 0, text: '' });
     expect(app.latest.state.editor.roads[0]).toMatchObject({ widthM: 12, error: expect.any(String) });
@@ -447,7 +422,7 @@ describe('a shared link replaces the what-if lines (AC-108, AC-123)', () => {
     const regularLink = source.link();
 
     const app = mountApp();
-    app.act(...drawPlot(P1), { type: 'toggleRoadEdge', index: 0 }, { type: 'setRoadWidthText', edgeIndex: 0, text: '8' }, { type: 'setBuildingType', buildingType: 'office' });
+    app.act(...plotActions(P1), { type: 'toggleRoadEdge', index: 0 }, { type: 'setRoadWidthText', edgeIndex: 0, text: '8' }, { type: 'setBuildingType', buildingType: 'office' });
     app.settle();
     expect(app.lines.map(plain)).toContain('On a 12 m road: up to 16,000 m² (now 5,000 m²).');
 
@@ -460,7 +435,7 @@ describe('a shared link replaces the what-if lines (AC-108, AC-123)', () => {
   // AC-80, invalid input: a damaged link leaves the plot on screen and its lines as they were.
   it('AC-80 a damaged link opened over a plot leaves that plot\'s what-if lines in place', () => {
     const app = mountApp();
-    app.act(...drawPlot(P1), { type: 'toggleRoadEdge', index: 0 }, { type: 'setRoadWidthText', edgeIndex: 0, text: '8' }, { type: 'setBuildingType', buildingType: 'office' });
+    app.act(...plotActions(P1), { type: 'toggleRoadEdge', index: 0 }, { type: 'setRoadWidthText', edgeIndex: 0, text: '8' }, { type: 'setBuildingType', buildingType: 'office' });
     app.settle();
     const before = app.lines.map(plain);
     openLink(app, '#v=damaged-link-that-does-not-decode');
