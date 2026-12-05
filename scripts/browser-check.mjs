@@ -325,7 +325,7 @@ async function checkPanelStates(browser) {
     ]);
   const clear = () => dispatchAll([{ type: 'clearPlot' }]);
   const waitForPanel = (text) =>
-    page.waitForFunction((t) => document.querySelector('#panel')?.innerText.includes(t), text, { timeout: 10_000 });
+    page.waitForFunction((t) => document.querySelector('#panel')?.innerText.replace(/\u00a0/g, ' ').includes(t), text, { timeout: 10_000 });
   const count = (selector) => page.locator(selector).count();
 
   // AC-05: edges that cross are refused, with the message and no designs.
@@ -339,7 +339,7 @@ async function checkPanelStates(browser) {
   await clear();
   await drawAndClose(metresLngLatRing([[-4, -5], [4, -5], [4, 5], [-4, 5]]));
   await waitForPanel('at least 100 m');
-  check(/at least 100 m/.test(await panelText(page)), 'an 80 m2 plot is refused with the 100 m2 minimum (AC-06)');
+  check(/at least 100\s*m/.test(await panelText(page)), 'an 80 m2 plot is refused with the 100 m2 minimum (AC-06)');
 
   // AC-07: a plot outside the zone is warned about, and its results are still shown.
   await clear();
@@ -383,7 +383,7 @@ async function checkPanelStates(browser) {
 
   // AC-99: the open-space row names each design's own requirement and the rule it comes from.
   const openSpace = await page.locator('.rule:has(.rule-name:text-is("Open space (at full floor area)")) .rule-plain').textContent();
-  check(/^Design A needs [\d,]+\s?m², Design B needs [\d,]+\s?m² \(the larger of 30% of the plot and 4% of the floor area\)\.$/.test(openSpace.replace(/ /g, ' ')), `the open-space row names both designs ("${openSpace.replace(/ /g, ' ')}") (AC-99)`);
+  check(/^Design A needs [\d,]+\s?m², Design B needs [\d,]+\s?m² \(the larger of 30% of the plot and 4% of the floor area\)\.$/.test(openSpace.replace(/\u00a0/g, ' ')), `the open-space row names both designs ("${openSpace.replace(/\u00a0/g, ' ')}") (AC-99)`);
   const checkCount = await count('.check');
   const badges = await page.locator('.check .badge').allInnerTexts();
   const values = await page.locator('.check-values').allInnerTexts();
@@ -724,6 +724,26 @@ async function checkResultsSummary(browser) {
   const narrow = await eventually(() => resultRow('Result').locator('td').allInnerTexts(), (t) => t.length === 2 && /^Fail/.test(t[1]), 5_000);
   check(/^Pass/.test(narrow[0]) && /^Fail/.test(narrow[1]) && /road is 7\s*m wide; a tower needs at least 10\s*m/i.test(narrow[1]), `on Narrow road the Design B column shows Fail with its reason (${JSON.stringify(narrow)}) (AC-95)`);
 
+  check(/road is 7 m wide; a tower needs at least 10 m/.test(narrow[1]), 'the number and its unit are kept together with a non-breaking space, so "10 m" never wraps');
+
+  // AC-107: the design card for a design with no floors shows an en dash, as the summary table does, not 0 m² or 0 m.
+  await loadExample('corner');
+  const cornerCard = await eventually(
+    () =>
+      page.evaluate(() => {
+        const card = [...document.querySelectorAll('article.design')].find((el) => el.querySelector('h3')?.textContent.startsWith('Design B'));
+        return card ? Object.fromEntries([...card.querySelectorAll('.facts > div')].map((row) => [row.querySelector('dt').textContent, row.querySelector('dd').textContent])) : null;
+      }),
+    (facts) => facts !== null && facts['Floor area'] === '–',
+    5_000,
+  );
+  check(
+    cornerCard !== null && ['Floor area', 'Height', 'Footprint'].every((name) => cornerCard[name] === '–'),
+    `on Corner plot the Design B card shows an en dash for floor area, height and footprint (${JSON.stringify(cornerCard)}) (AC-107)`,
+  );
+  await loadExample('narrow');
+  await eventually(() => resultRow('Result').locator('td').allInnerTexts(), (t) => t.length === 2 && /^Fail/.test(t[1]), 5_000);
+
   // AC-94, AC-95: an office on a road under 12 m is capped at 5,000 m²; the headline is that limit, a muted line says why, and shares are against it.
   check(await page.locator('#panel input[name="building-type"][value="office"]').isChecked(), 'the Office type is still chosen on the Narrow road example');
   const capHeadline = (await page.locator('.summary-headline').innerText()).replace(/\s/g, ' ');
@@ -997,7 +1017,7 @@ async function checkBuildingTypeAndThaiUnits(browser) {
   const page = await openApp(browser, { width: 1440, height: 900 });
   const dispatchAll = (actions) => page.evaluate((list) => list.forEach((a) => window.__plotStudio.dispatch(a)), actions);
   const waitForPanel = (text) =>
-    page.waitForFunction((t) => document.querySelector('#panel')?.innerText.includes(t), text, { timeout: 10_000 });
+    page.waitForFunction((t) => document.querySelector('#panel')?.innerText.replace(/\u00a0/g, ' ').includes(t), text, { timeout: 10_000 });
   const typeRadio = (value) => page.locator(`#panel input[name="building-type"][value="${value}"]`);
   const flat = (text) => text.replace(/\s+/g, ' ').replace(/\u00a0/g, ' ').trim();
   // The first figure on a design card is its floor area; textContent also reads the card that is hidden.
@@ -1218,7 +1238,7 @@ async function checkRuleStepper(browser) {
     { type: 'toggleRoadEdge', index: 0 },
     { type: 'setRoadWidthText', edgeIndex: 0, text: '12' },
   ]);
-  await page.waitForFunction(() => /^(39\d|40\d) m²/.test((document.querySelector('.step .facts dd')?.innerText ?? '').replace(/ /g, ' ')), null, { timeout: 10_000 });
+  await page.waitForFunction(() => /^(39\d|40\d) m²/.test((document.querySelector('.step .facts dd')?.innerText ?? '').replace(/\u00a0/g, ' ')), null, { timeout: 10_000 });
   await page.waitForSelector('.stepper', { state: 'attached', timeout: 10_000 });
   await showDesign('B');
   await stepTo('height-plane');
@@ -1625,7 +1645,7 @@ async function checkNoReframeOnLoad(browser) {
 }
 
 // The open-space colour as the page draws it (OPEN_SPACE in src/render/colours.ts); this script cannot import the TypeScript.
-const OPEN_SPACE_RGB = [196, 178, 148];
+const OPEN_SPACE_RGB = [176, 156, 122];
 
 // AC-124, AC-126, AC-127: on the "Regular plot" example the ground the design leaves uncovered is drawn in the open-space colour,
 // both design colours are drawn too, and the open space goes away on an earlier step. The legend is hidden while pixels are read,

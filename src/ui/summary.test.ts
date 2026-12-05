@@ -5,7 +5,7 @@ import { FIXTURE_INPUT, FIXTURE_RESULT } from '../rules/fixture';
 import { createPlane } from '../rules/geo/local-plane';
 import { findExample } from '../app/examples';
 import { formatArea, formatMetres } from './format';
-import { buildSummary, summaryModel } from './summary';
+import { buildSummary, designFacts, summaryModel } from './summary';
 
 type Ok = Extract<EvaluateResult, { status: 'ok' }>;
 const ok = FIXTURE_RESULT as Ok;
@@ -106,7 +106,7 @@ describe('summaryModel', () => {
     const [a, b] = summaryModel(withFailingB('The road is 7.0 m wide; a tower needs at least 10 m.'), 'condominium').columns;
     expect(a).toMatchObject({ pass: true, reason: '' });
     expect(b.pass).toBe(false);
-    expect(b.reason).toBe('The road is 7 m wide; a tower needs at least 10 m');
+    expect(b.reason).toBe('The road is 7 m wide; a tower needs at least 10 m');
   });
 
   // AC-95: the reasons that are not a checklist line also lose their label.
@@ -219,7 +219,7 @@ describe('buildSummary', () => {
   it('AC-95 reads Pass for a passing design and Fail with the reason for a failing one', () => {
     const result = rowByName(build(withFailingB('The road is 7.0 m wide; a tower needs at least 10 m.')), 'Result');
     expect(result?.children[1].textContent).toBe('Pass');
-    expect(result?.children[2].textContent).toBe('FailThe road is 7 m wide; a tower needs at least 10 m');
+    expect(result?.children[2].textContent).toBe('FailThe road is 7 m wide; a tower needs at least 10 m');
     expect(rowByName(build(ok), 'Result')?.children[2].textContent).toBe('Pass');
   });
 
@@ -289,6 +289,30 @@ describe('a design with no floors', () => {
     expect(rowByName(root, 'Height').children[1].textContent).toBe(formatMetres(a.heightM));
     expect(rowByName(root, 'Footprint').children[1].textContent).toBe(formatArea(a.footprintM2));
     expect(root.all('p')[0].textContent).toBe(`Up to ${formatArea(model.allowedFloorAreaM2!)} of floor area on this plot`);
+  });
+
+  // AC-107: the design card agrees with the table. A design with no floors shows a dash for floor area, height and footprint.
+  it.each(['condominium', 'office'] as const)('AC-107 the design card for Design B in the Corner plot example shows an en dash, not 0, for floor area, height and footprint (%s)', (buildingType) => {
+    const design = cornerPlot(buildingType).regimes.B.design;
+    expect(design.floors).toHaveLength(0);
+    const facts = new Map(designFacts(design));
+    expect(facts.get('Floor area')).toBe(DASH);
+    expect(facts.get('Height')).toBe(DASH);
+    expect(facts.get('Footprint')).toBe(DASH);
+    expect([...facts.values()].some((value) => /^0[  ]m/.test(value))).toBe(false);
+    // The open space is real ground and stays a figure.
+    expect(facts.get('Open space')).toBe(formatArea(design.openSpaceM2));
+  });
+
+  it('AC-107 the design card for a design with floors shows its figures, not dashes', () => {
+    const design = cornerPlot('condominium').regimes.A.design;
+    expect(design.floors.length).toBeGreaterThan(0);
+    expect(designFacts(design)).toEqual([
+      ['Floor area', formatArea(design.totalFloorAreaM2)],
+      ['Height', formatMetres(design.heightM)],
+      ['Footprint', formatArea(design.footprintAreaM2)],
+      ['Open space', formatArea(design.openSpaceM2)],
+    ]);
   });
 
   // Invalid input: a design that has floors never shows a dash, even with a zero-sized figure in the fixture.

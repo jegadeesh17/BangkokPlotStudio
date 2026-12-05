@@ -39,7 +39,19 @@ describe('number formatting', () => {
   });
 
   it('turns the engine’s "m2" into m² without touching other words', () => {
-    expect(superscriptUnits('Floor area under 10,000 m2 on a 3 m2x plot, m2')).toBe('Floor area under 10,000 m² on a 3 m2x plot, m²');
+    expect(superscriptUnits('Floor area under 10,000 m2 on a 3 m2x plot, m2')).toBe('Floor area under 10,000 m² on a 3 m2x plot, m²');
+  });
+
+  it('keeps a number and its unit together with a non-breaking space, so "10 m" never wraps', () => {
+    const NB = ' ';
+    expect(superscriptUnits('The road is 7 m wide; a tower needs at least 10 m.')).toBe(`The road is 7${NB}m wide; a tower needs at least 10${NB}m.`);
+    expect(superscriptUnits('Under 10,000 m2')).toBe(`Under 10,000${NB}m²`);
+    expect(superscriptUnits('about 2 m² of 4 m³')).toBe(`about 2${NB}m² of 4${NB}m³`);
+  });
+
+  it('leaves words that only start with m, and text with no number before the unit, as they are', () => {
+    expect(superscriptUnits('7 months and 3 minutes, in m')).toBe('7 months and 3 minutes, in m');
+    expect(superscriptUnits('Design B 10 times')).toBe('Design B 10 times');
   });
 });
 

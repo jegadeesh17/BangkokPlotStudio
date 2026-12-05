@@ -9,10 +9,10 @@ import { MAX_VERTICES } from '../editor/editor-reducer';
 import type { BuildingType, CheckLine, Design, EnvelopeStageId, EvaluateResult, Issue, RuleId, RuleLine } from '../rules';
 import { drawingHintVisible, h } from './dom';
 import type { Child } from './dom';
-import { formatArea, formatLength, formatMetres, formatRequirement, formatThaiArea, formatValue, superscriptUnits } from './format';
+import { formatArea, formatLength, formatRequirement, formatThaiArea, formatValue, superscriptUnits } from './format';
 import { floorAreaLimits, openSpaceNeeds, ruleCopy } from './rule-copy';
 import { STAGE_IDS, STAGE_LABELS, stageCaption } from './stepper';
-import { buildSummary, fillWhatIf } from './summary';
+import { buildSummary, designFacts, fillWhatIf } from './summary';
 import { designLabel, designVerdict, tooSmallMessage } from './verdict';
 import { linesAfterResultChange, whatIfLines } from './what-if-lines';
 
@@ -645,12 +645,7 @@ function designsSection(result: Extract<EvaluateResult, { status: 'ok' }>, build
 }
 
 function designCard(design: Design, buildable: boolean, buildingType: BuildingType): HTMLElement {
-  const stats: [string, string][] = [
-    ['Floor area', formatArea(design.totalFloorAreaM2)],
-    ['Height', formatMetres(design.heightM)],
-    ['Footprint', formatArea(design.footprintAreaM2)],
-    ['Open space', formatArea(design.openSpaceM2)],
-  ];
+  const stats = designFacts(design);
   return h(
     'article',
     { class: 'design', 'aria-labelledby': `design-${design.id}` },

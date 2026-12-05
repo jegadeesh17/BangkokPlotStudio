@@ -61,6 +61,20 @@ function column(design: Design, buildable: boolean, buildingType: BuildingType, 
 /** What the table shows in place of a figure that a design with no floors does not have (an en dash). */
 const NO_FIGURE = '–';
 
+/**
+ * The figures on a design card, in order. A design with no floors has no floor area, height or footprint to report, so those
+ * read as an en dash, as in the summary table (AC-107). Its open space is real ground, so it stays a figure.
+ */
+export function designFacts(design: Design): [string, string][] {
+  const has = design.floors.length > 0;
+  return [
+    ['Floor area', has ? formatArea(design.totalFloorAreaM2) : NO_FIGURE],
+    ['Height', has ? formatMetres(design.heightM) : NO_FIGURE],
+    ['Footprint', has ? formatArea(design.footprintAreaM2) : NO_FIGURE],
+    ['Open space', formatArea(design.openSpaceM2)],
+  ];
+}
+
 const TYPE_LABELS: Record<BuildingType, string> = { condominium: 'Condominium', office: 'Office' };
 
 /** Whether the building type's road cap is what limits the floor area, read from the engine's own result. */

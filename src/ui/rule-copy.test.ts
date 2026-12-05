@@ -79,7 +79,7 @@ describe('ruleCopy', () => {
   // An id this file does not know is shown with the engine's own wording, not dropped.
   it('falls back to the engine label and limit for a rule it has no wording for', () => {
     const unknown = { ...line(CONDO, 'far'), id: 'something-new', label: 'Something new', limit: 'At most 3 m2 of it' } as unknown as RuleLine;
-    expect(ruleCopy(unknown)).toEqual({ title: 'Something new', sentence: 'At most 3 m² of it.' });
+    expect(ruleCopy(unknown)).toEqual({ title: 'Something new', sentence: 'At most 3 m² of it.' });
   });
 });
 
