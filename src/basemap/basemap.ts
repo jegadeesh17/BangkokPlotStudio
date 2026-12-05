@@ -31,8 +31,6 @@ export interface Basemap {
   status(): BasemapStatus;
   /** Calls the listener on every status change; returns an unsubscribe function. */
   onStatus(listener: (status: BasemapStatus) => void): () => void;
-  /** True while tile requests keep failing after the first load (AC-106). */
-  tileNotice(): boolean;
   /** Calls the listener whenever the tile-failure notice turns on or off; returns an unsubscribe function. */
   onTileNotice(listener: (visible: boolean) => void): () => void;
   /** Asks for the style (if it never loaded) or the tiles again. Only ever runs when the user asks. */
@@ -356,7 +354,6 @@ export function createBasemap(container: string | HTMLElement): Basemap {
     isStyleReady: () => styleLoaded,
     status: statusMachine.status,
     onStatus: statusMachine.onStatus,
-    tileNotice: statusMachine.tileNotice,
     onTileNotice: statusMachine.onTileNotice,
     retry,
     setBuildingsFaded(next: boolean) {

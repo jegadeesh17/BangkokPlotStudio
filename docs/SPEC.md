@@ -1,6 +1,6 @@
 # Specification
 
-What the tool does, for whom, and the acceptance criteria that define "done" for the first release, the second release ("Live rules and break-proofing") and the third release (presentation polish) and the fourth release ("Making the rules visible"), with later work listed briefly.
+What the tool does, for whom, and the acceptance criteria that define "done" for the first release, the second release ("Live rules and break-proofing"), the third release (presentation polish) and the fourth release ("Making the rules visible"), with later work listed briefly.
 
 Last updated: 2026-12-05. Decisions behind the calls made here are recorded in [DECISIONS.md](DECISIONS.md).
 
@@ -8,7 +8,7 @@ Last updated: 2026-12-05. Decisions behind the calls made here are recorded in [
 
 **Problem.** Before paying an architect, a property developer in Bangkok wants a fast, trustworthy answer to "what can I legally build on this plot?". Today that means reading the city plan, several ministerial regulations and a municipal ordinance, then sketching by hand. This tool does it in the browser: the developer outlines a plot on a map of the real site, says which side faces a road and how wide the road is, and immediately sees the zoning and building rules that apply, the legal building envelope in 3D following the plot's actual outline, and two concept designs that fit, each with a pass/fail checklist.
 
-**Scope.** One zone done properly: Bangkok Comprehensive Plan B.E. 2556 (2013), zone ย.10 (high-density residential), site area ย.10-7 (Sukhumvit Soi 16 to 24, Khlong Toei). In M1, one building type: residential condominium. M2 adds a second type, office, which differs only where our research supports a different rule (section 2). The FAR bonus is not modelled.
+**Scope.** One zone done properly: Bangkok Comprehensive Plan B.E. 2556 (2013), zone ย.10 (high-density residential), site area ย.10-7 (Sukhumvit Soi 16 to 24, Khlong Toei). The first release has one building type: residential condominium. The second release adds a second type, office, which differs only where our research supports a different rule (section 2). The FAR bonus is not modelled.
 
 **Posture.** Prototype build order (thinnest end-to-end slice first), with a production bar on correctness: envelope geometry and floor-area maths are covered by automated tests.
 
@@ -33,7 +33,7 @@ All lengths in metres, areas in square metres measured on the ground. A = plot a
 
 Where two setbacks apply to the same edge (road building line and regime setback), the larger governs.
 
-**Office (M2).** When the building type is Office, every rule above applies unchanged except these two. The project owner confirmed how both are modelled; the legal reading of the cited clauses stays provisional until the owner confirms it (S11).
+**Office (second release).** When the building type is Office, every rule above applies unchanged except these two. The project owner confirmed how both are modelled; the legal reading of the cited clauses stays provisional until the owner confirms it (S11).
 
 | Rule | Value | Source |
 |---|---|---|
@@ -57,7 +57,7 @@ Where two setbacks apply to the same edge (road building line and regime setback
 1. The tool prompts "Click the plot edge that faces the road". Until an edge is chosen, no envelope or designs are shown.
 2. The developer clicks an edge; it is highlighted. They type the road width in metres.
 3. Optionally, for a corner plot, they mark a second edge and its road width. Building lines apply on both edges; the wider road governs the height plane.
-4. Building type is shown as "Condominium" and cannot be changed in M1 (M2 adds the switch, J6).
+4. Building type is shown as "Condominium" and cannot be changed in the first release (the second release adds the switch, J6).
 
 ### J4. Read the results
 1. A rules panel lists each rule from section 2 with its number, the value computed for this plot, and the source.
@@ -70,40 +70,40 @@ Where two setbacks apply to the same edge (road building line and regime setback
 1. The developer drags a plot vertex, picks a different road edge, or changes the road width.
 2. Rules, envelope, designs and checklists update without a page reload.
 
-### J6. Switch building type (M2)
+### J6. Switch building type (second release)
 Starts from J4: results are shown for a condominium.
 1. The developer picks "Office" in the building-type control.
 2. Without a reload, the rules panel shows the office open-space minimum and the office floor-area condition, and the envelope, both designs and both checklists are recomputed. The plot, road edges and widths are kept.
 3. Picking "Condominium" again restores the condominium results.
 
-### J7. Step through the rules (M2)
+### J7. Step through the rules (second release)
 Starts from J4, with either design selected.
-1. The results show a rule stepper set to its last step, so the 3D view shows the final envelope, as in M1.
+1. The results show a rule stepper set to its last step, so the 3D view shows the final envelope, as in the first release.
 2. The developer steps back to "Plot", then forward through "Road building line", "Setbacks", "Height plane" and "Floor-area cap".
 3. At each step the 3D view shows the envelope with only the rules so far applied, and a one-line caption names the rule and how much it removed.
 4. Switching between Design A and Design B keeps the current step and shows that design's regime.
 
-### J8. Get a suggested road edge and Thai land units (M2)
+### J8. Get a suggested road edge and Thai land units (second release)
 Changes J2 step 2 and J3 steps 1-2.
 1. The developer closes a plot. Its area is shown in m² and in rai, ngan and square wah.
 2. If a mapped road runs close to and roughly parallel to one of the plot's edges, that edge is pre-selected as the road edge and labelled "suggested". The road-width box is empty; the developer types the width.
 3. The developer can accept the suggestion by typing a width, or click a different edge instead.
-4. If no mapped road is close, nothing is pre-selected and the M1 prompt to click the road edge is shown.
+4. If no mapped road is close, nothing is pre-selected and the first-release prompt to click the road edge is shown.
 
-### J9. Load an example plot (M2)
+### J9. Load an example plot (second release)
 Starts from J1.
 1. The developer picks one of three examples: a regular plot, an odd-shaped corner plot, or a plot on a narrow road.
 2. The example's plot, road edges and widths are loaded and results appear, without a reload. The camera frames the plot.
 3. The developer can edit the example like a drawn plot (J5).
 
-### J10. Share a link (M2)
+### J10. Share a link (second release)
 Starts from J4.
 1. As the developer edits, the page address keeps encoding the plot, road edges, widths and building type.
 2. The developer copies the link and sends it to a colleague.
 3. The colleague opens it and sees the same plot, roads, building type and results.
 4. If the link is damaged, the tool opens in its empty start state with a short message saying the link could not be opened.
 
-### J11. Awkward plots and unreliable conditions (M2)
+### J11. Awkward plots and unreliable conditions (second release)
 Changes J2 to J5 only in how failures behave.
 1. The developer draws a plot that crosses the zone boundary, is very long and thin, has a very sharp corner, or faces a road at an angle. Results are computed, or a plain message explains why there is no buildable area; the tool never shows an error for these shapes.
 2. A map tile fails to load after the map has appeared. The map stays usable.
@@ -118,7 +118,7 @@ Starts from J4, with results shown. Changes J3 step 2 and J5 step 1 by adding a 
 4. On the map, the ground the selected design leaves uncovered is shaded as open space, with its own legend entry.
 5. A design that cannot be built shows dashes in the comparison table instead of zeros, with its Fail reason.
 
-## 4. Acceptance criteria (M1)
+## 4. Acceptance criteria (first release)
 
 Worked examples use plot P1: a 40 m × 50 m rectangle (A = 2,000 m²) inside ย.10-7, with one 40 m side chosen as the road edge.
 
@@ -138,7 +138,7 @@ Worked examples use plot P1: a 40 m × 50 m rectangle (A = 2,000 m²) inside ย
 - AC-09 Given a valid plot, When the user clicks one of its edges, Then that edge is highlighted as the road frontage and a road-width input appears.
 - AC-10 Given a road-width input, When the value is not a number, is ≤ 0, or is > 100, Then it is rejected with a message and the previous results are kept.
 - AC-11 Given a corner plot with two road edges of widths 8 m and 16 m, When results are computed, Then a building line is applied on each road edge for its own width, and the height plane uses the 16 m road.
-- AC-12 Given any plot, When the building-type control is shown, Then it reads "Condominium" and offers no other type. (M1 only; replaced in M2 by AC-40.)
+- AC-12 Given any plot, When the building-type control is shown, Then it reads "Condominium" and offers no other type. (First release only; replaced in the second release by AC-40.)
 
 ### Rules (J4)
 
@@ -179,7 +179,7 @@ Worked examples use plot P1: a 40 m × 50 m rectangle (A = 2,000 m²) inside ย
 - AC-38 Given a plot of up to 50 vertices, When the full computation (rules, envelope, both designs, checklists) runs, Then it finishes in under 100 ms on a typical laptop, so dragging stays smooth.
 - AC-39 Given an edit that makes the plot invalid (AC-05, AC-06), When it happens during a drag, Then the message appears and results return as soon as the plot is valid again, without a reload.
 
-## 4b. Acceptance criteria (M2)
+## 4b. Acceptance criteria (second release)
 
 Worked examples again use plot P1 (section 4). Where a criterion does not name a building type, it holds for both. All criteria in section 4 keep holding with Condominium selected, except AC-12, which AC-40 replaces.
 
@@ -214,7 +214,7 @@ Worked examples again use plot P1 (section 4). Where a criterion does not name a
 - AC-60 Given a plot that closes with an edge whose midpoint is within 25 m of a mapped road line and whose direction is within 20° of that road's direction, When the plot closes, Then that edge is pre-selected as the road edge, highlighted and labelled "suggested", and if several edges qualify, the one with the nearest midpoint is chosen.
 - AC-61 Given a suggested road edge, When it is shown, Then the road-width box is empty, the prompt asks for the road width, and no envelope or designs are shown until a width is typed (as AC-08).
 - AC-62 Given a suggested road edge, When the user clicks a different edge, Then that edge becomes the road edge, the "suggested" label disappears, and the user can also remove the suggested edge.
-- AC-63 Given a closed plot with no edge meeting the AC-60 thresholds, or with road lines not yet loaded, When the plot closes, Then no edge is pre-selected and the M1 prompt "Click the plot edge that faces the road." is shown.
+- AC-63 Given a closed plot with no edge meeting the AC-60 thresholds, or with road lines not yet loaded, When the plot closes, Then no edge is pre-selected and the first-release prompt "Click the plot edge that faces the road." is shown.
 - AC-64 Given any road edge, suggested or chosen, When the road-width box is shown, Then it is never filled from map data.
 - AC-65 Given a suggested or chosen road edge, When a plot vertex is later dragged, Then no new suggestion replaces the user's road edges.
 - AC-66 Given plot P1, When its area is shown, Then it reads "2,000 m²" together with "1 rai 1 ngan 0 sq wah".
@@ -323,7 +323,7 @@ The fourth release makes the effect of the rules visible: what a wider road or t
 - AC-125 Given the open-space area drawn in AC-124, When its area is measured, Then it equals the selected design's open-space figure in its checklist within 1 m², and switching between Design A and Design B, or editing the plot, road or building type, redraws it for the selected design without a reload.
 - AC-126 Given a plot being drawn or edited into an incomplete or invalid state, or no road edge with a width, or a selected design with no floors, When the 3D view is shown, Then no open-space area is drawn.
 - AC-127 Given an open-space area is drawn, When the legend is shown, Then it has the entry "Open space (ground left uncovered)" with a swatch in the same colour, and the legend still meets AC-90.
-- AC-128 OPTIONAL (stretch) Given an open-space area is drawn, When the 3D view is shown, Then the permeable share of that ground (the design's permeable area figure, within 1 m²) is shaded green inside it, with its own legend entry "Permeable ground".
+- AC-128 NOT BUILT (optional stretch) Given an open-space area is drawn, When the 3D view is shown, Then the permeable share of that ground (the design's permeable area figure, within 1 m²) is shaded green inside it, with its own legend entry "Permeable ground".
 
 ## 5. Assumptions and simplifications
 
@@ -348,7 +348,7 @@ These are deliberate calls, visible in the tool where relevant. Reasons are in [
 - S17. The open space drawn on the map (AC-124) is ground level only, matching how open space is counted (S3). It shows where the uncovered ground is, not a landscape design.
 - S18. The slider covers 3 to 30 m because it spans every rule threshold (6 m building-line band, 10, 12, 18 and 20 m) at a usable drag resolution; any width AC-10 accepts can still be typed.
 
-## 6. Later milestones
+## 6. Later work
 
 Not scheduled; listed so the scope above stays honest.
 - Parking, unit-mix and saleable-area estimates per design.
@@ -368,7 +368,6 @@ Not scheduled; listed so the scope above stays honest.
 - CAD or DWG export.
 - User accounts or saving plots on a server. Sharing is by link only (AC-76).
 - Filling in the road width from map data (the legal width is not in the map data; ADR-0005).
-- Developer economics: sellable area, unit counts and parking.
 - Drawing the height plane as a separate wedge in the 3D view (the envelope already shows its effect, AC-23).
 - A street-level camera or walk-through view.
 

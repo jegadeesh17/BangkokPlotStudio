@@ -25,7 +25,7 @@ Why the tool is scoped and built the way it is, including the calls we made wher
 | [ADR-0019](#adr-0019-a-small-custom-plot-editor-instead-of-a-drawing-library) | A small custom plot editor instead of a drawing library | Accepted | 2026-12-04 |
 | [ADR-0020](#adr-0020-deckgl-interleaved-on-maplibre-6-through-a-compatibility-shim) | deck.gl interleaved on MapLibre 6 through a compatibility shim | Accepted | 2026-12-04 |
 | [ADR-0021](#adr-0021-minimum-floor-plate-of-400-m-for-the-tower) | Minimum floor plate of 400 m² for the tower | Accepted | 2026-12-04 |
-| [ADR-0022](#adr-0022-office-as-the-second-building-type-provisional-owner-to-confirm) | Office as the second building type (Provisional: owner to confirm) | Accepted | 2026-12-04 |
+| [ADR-0022](#adr-0022-office-as-the-second-building-type-provisional) | Office as the second building type (provisional) | Accepted | 2026-12-04 |
 | [ADR-0023](#adr-0023-envelope-stages-for-the-rule-stepper) | Envelope stages for the rule stepper | Accepted | 2026-12-04 |
 | [ADR-0024](#adr-0024-suggested-road-edge-from-the-maps-road-lines-width-stays-typed) | Suggested road edge from the map's road lines; width stays typed | Accepted | 2026-12-04 |
 | [ADR-0025](#adr-0025-shareable-state-in-the-page-address) | Shareable state in the page address | Accepted | 2026-12-04 |
@@ -423,10 +423,10 @@ Before creating the overlay, the renderer calls `ensureTransformShim(map)`, whic
 ### Alternatives considered
 - Rejected: `interleaved: false` (deck.gl draws on its own canvas over the map), because our buildings would then always draw over real ones and lose occlusion. It stays as the fallback.
 - Rejected: downgrading MapLibre to version 5, because it gives up the current release and the worker-loading fix the map already depends on.
-- Rejected: replacing deck.gl with three.js now. That stays an option for a later milestone, behind the existing rendering seam.
+- Rejected: replacing deck.gl with three.js now. That stays an option for a later release, behind the existing rendering seam.
 
 ### Consequences
-The shim relies on a property deck.gl reads internally, so it can break silently on an upgrade of either library. Both versions are pinned exactly, and the browser check fails on any console or page error, which catches this crash. If an upgrade breaks it, the fallback is the renderer's `interleaved: false` option, at the cost of occlusion.
+The shim relies on a property deck.gl reads internally, so it can break silently on an upgrade of either library. Both versions are pinned exactly, and the browser check fails on any console or page error, which catches this crash. If an upgrade breaks it, the fallback is to create the overlay with `interleaved: false` in `src/render/deck-renderer.ts`, at the cost of occlusion.
 
 ## ADR-0021: Minimum floor plate of 400 m² for the tower
 
@@ -447,12 +447,12 @@ The project owner chose a fixed 400 m² minimum. Any floor under 400 m² is drop
 ### Explicit Trade-offs Accepted
 On narrow roads and small plots Design B can reach less floor area than the law allows, so it no longer always shows the legal maximum; the note makes that visible. Design A may lose its top floors on plots where the height plane cuts them small. The 400 m² constant lives in `src/rules/designs.ts` and needs its own test.
 
-## ADR-0022: Office as the second building type (Provisional: owner to confirm)
+## ADR-0022: Office as the second building type (provisional)
 
 Date: 2026-12-04
 Status: Accepted
 
-Supersedes [ADR-0004](#adr-0004-condominium-is-the-only-building-type). The project owner confirmed every modelling choice below on 2026-12-04. Provisional: owner to confirm the legal reading only, that is, whether the cited clauses apply to an office building in ย.10-7 as we read them. If that reading changes, the values in `src/rules/regulations.ts` change; the way they are modelled does not.
+Supersedes [ADR-0004](#adr-0004-condominium-is-the-only-building-type). The project owner confirmed every modelling choice below on 2026-12-04. Still provisional: the legal reading, that is, whether the cited clauses apply to an office building in ย.10-7 as we read them, has not been confirmed against the Thai text. If that reading changes, the values in `src/rules/regulations.ts` change; the way they are modelled does not.
 
 ### Context
 The project owner asked for a second building type so a developer can compare a condominium with an office on the same plot. Each building type has its own rules, and we only model a rule when our research supports it. Our two research reports (2026-12-04) support two differences for a non-residential building in ย.10-7; nothing else in them differs for an office.
@@ -579,7 +579,7 @@ The second release has a fixed deadline. Its scope is the building-type switch, 
 - Agree in advance what is cut first, so a late finish still ships a coherent release.
 
 ### User's Chosen Architecture
-The project owner chose an agreed cut order. If time runs short, cut first the presentation extras (Thai land units, example plots, share link), then the road-edge suggestion, then the rule stepper. The building-type switch and break-proofing are never cut. A cut feature goes whole: its control, module and tests are left out and its acceptance criteria move to later milestones in the specification. The architecture keeps each cuttable feature additive and in its own module (optional engine fields, separate app and interface files), so cutting one does not touch the others. Work is built in the reverse of the cut order.
+The project owner chose an agreed cut order. If time runs short, cut first the presentation extras (Thai land units, example plots, share link), then the road-edge suggestion, then the rule stepper. The building-type switch and break-proofing are never cut. A cut feature goes whole: its control, module and tests are left out and its acceptance criteria move to later work in the specification. The architecture keeps each cuttable feature additive and in its own module (optional engine fields, separate app and interface files), so cutting one does not touch the others. Work is built in the reverse of the cut order.
 
 ### Explicit Trade-offs Accepted
 If the stepper is cut, the engine's optional stages are left out with it, so no unused computation ships. The order puts what a developer needs to trust the numbers ahead of convenience.

@@ -8,14 +8,14 @@ node_modules/
 dist/
 build/
 .vercel/
-__pycache__/
-.venv/
+coverage/
+*.log
 
-# local agent config (not part of the build)
+# local editor and tool config (not part of the build)
 .mcp.json
 .claude/
 
-# private working notes and exported transcripts (submitted through the server, never committed)
+# private working notes, research and transcripts (never committed)
 notes/
 transcripts/
 research/

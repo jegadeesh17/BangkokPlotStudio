@@ -10,9 +10,10 @@ import type { BuildingType, CheckLine, Design, EnvelopeStageId, EvaluateResult, 
 import { drawingHintVisible, h } from './dom';
 import type { Child } from './dom';
 import { formatArea, formatLength, formatRequirement, formatThaiArea, formatValue, superscriptUnits } from './format';
-import { floorAreaLimits, openSpaceNeeds, ruleCopy } from './rule-copy';
+import { floorAreaLimits, openSpaceNeeds, ruleCopy, TYPE_LABELS } from './rule-copy';
+import type { OkResult } from './rule-copy';
 import { STAGE_IDS, STAGE_LABELS, stageCaption } from './stepper';
-import { buildSummary, designFacts, fillWhatIf } from './summary';
+import { badge, buildSummary, designFacts, fillWhatIf } from './summary';
 import { designLabel, designVerdict, tooSmallMessage } from './verdict';
 import { linesAfterResultChange, whatIfLines } from './what-if-lines';
 
@@ -39,8 +40,8 @@ export interface PanelOptions {
 }
 
 const BUILDING_TYPES: readonly { value: BuildingType; label: string }[] = [
-  { value: 'condominium', label: 'Condominium' },
-  { value: 'office', label: 'Office' },
+  { value: 'condominium', label: TYPE_LABELS.condominium },
+  { value: 'office', label: TYPE_LABELS.office },
 ];
 
 const REGIMES: readonly Regime[] = ['A', 'B'];
@@ -202,7 +203,7 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
   let designsView: DesignsView | null = null;
   // The what-if lines on screen. After a plot or road-width change they stay, marked as pending, until lines for the new result arrive; after a building-type change they are cleared.
   let whatIf: { lines: string[]; pending: boolean } = { lines: [], pending: false };
-  let shownOk: { result: Extract<EvaluateResult, { status: 'ok' }>; buildingType: BuildingType } | null = null;
+  let shownOk: { result: OkResult; buildingType: BuildingType } | null = null;
 
   function renderStep(state: AppState, result: EvaluateResult | null, error: string | null): void {
     const { vertices, closed, roads } = state.editor;
@@ -597,7 +598,7 @@ function rulesSection(result: Exclude<EvaluateResult, { status: 'invalid' }>, op
 /** Short tab text so both tabs fit on one line; the design card heading keeps the full design name (AC-100). */
 const TAB_LABELS: Record<Regime, string> = { A: 'A · Mid-rise slab', B: 'B · Tower' };
 
-function designsSection(result: Extract<EvaluateResult, { status: 'ok' }>, buildingType: BuildingType, stepperEl: HTMLElement): { el: HTMLElement; view: DesignsView } {
+function designsSection(result: OkResult, buildingType: BuildingType, stepperEl: HTMLElement): { el: HTMLElement; view: DesignsView } {
   const tabs = {} as Record<Regime, HTMLElement>;
   const verdicts = {} as Record<Regime, HTMLElement>;
   const panels = {} as Record<Regime, HTMLElement>;
@@ -662,10 +663,6 @@ function designCard(design: Design, buildable: boolean, buildingType: BuildingTy
     h('ul', { class: 'checklist' }, ...design.checklist.map(checkItem)),
     floorTable(design),
   );
-}
-
-function badge(pass: boolean): HTMLElement {
-  return h('span', { class: `badge ${pass ? 'pass' : 'fail'}` }, pass ? 'Pass' : 'Fail');
 }
 
 function checkItem(line: CheckLine): HTMLElement {

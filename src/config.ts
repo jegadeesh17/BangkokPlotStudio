@@ -1,4 +1,4 @@
-// Map settings for the skeleton. This module has no DOM or MapLibre imports so it can be unit tested in Node.
+// Map settings. This module has no DOM or MapLibre imports so it can be unit tested in Node.
 
 export interface MapSettings {
   style: string;

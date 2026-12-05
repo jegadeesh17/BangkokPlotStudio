@@ -168,8 +168,7 @@ p {
 }
 
 .sub,
-.muted,
-.label {
+.muted {
   color: var(--ink-soft);
 }
 

@@ -4,7 +4,7 @@
 // (SPEC sections 4b and 4c) it exercises.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { evaluate, ZONE_OUTLINE } from '../rules';
-import type { BuildingType, EnvelopeStageId, EvaluateInput, Ring } from '../rules';
+import type { BuildingType, EnvelopeStageId, EvaluateInput } from '../rules';
 import { expectOk, plotFromMetres, rectangle, TEST_ORIGIN } from '../rules/test-helpers';
 import { RecordingRenderer } from '../render/recording-renderer';
 import type { Scene } from '../render/scene-types';
@@ -19,10 +19,11 @@ import type { RoadLine, RoadLineSource } from './road-suggestion';
 import { buildScene } from './scene';
 import { createScheduler } from './scheduler';
 import type { Frame } from './scheduler';
-import { bindShareLink, decodeShareHash, LINK_FAILED_MESSAGE, linkFailedMessage } from './share-link';
+import { bindShareLink, decodeShareHash, LINK_FAILED_MESSAGE } from './share-link';
 import type { AddressBar } from './share-link';
 import { createStore } from './store';
 import type { AppAction, Store } from './store';
+import { chooseRoad, createFrameQueue, drawPlot, openLink, plain } from './test-helpers';
 
 const BASE_ADDRESS = 'https://plot-studio.example.com/app?test';
 
@@ -53,8 +54,7 @@ function mountApp(options: MountOptions = {}): App {
   const renderer = new RecordingRenderer();
   const frames: Frame[] = [];
   const engineInputs: EvaluateInput[] = [];
-  const queued: { id: number; run: () => void }[] = [];
-  let nextId = 1;
+  const frameQueue = createFrameQueue();
   let failNext = false;
   const scheduler = createScheduler({
     store,
@@ -70,15 +70,8 @@ function mountApp(options: MountOptions = {}): App {
       }
       return evaluate(input);
     },
-    requestFrame: (run) => {
-      const id = nextId++;
-      queued.push({ id, run });
-      return id;
-    },
-    cancelFrame: (id) => {
-      const at = queued.findIndex((q) => q.id === id);
-      if (at >= 0) queued.splice(at, 1);
-    },
+    requestFrame: frameQueue.requestFrame,
+    cancelFrame: frameQueue.cancelFrame,
   });
   watchPlotClose(store, options.roadLines ?? (() => []));
   let fragment = '';
@@ -100,7 +93,7 @@ function mountApp(options: MountOptions = {}): App {
     },
     act(...actions) {
       for (const action of actions) store.dispatch(action);
-      while (queued.length > 0) queued.shift()!.run();
+      frameQueue.flush();
     },
     link() {
       const full = share.flush();
@@ -115,31 +108,9 @@ function mountApp(options: MountOptions = {}): App {
   };
 }
 
-/** Opens a link the way main.ts does: a good one loads its plot, a damaged one shows the fallback message. */
-function openLink(app: App, hash: string): void {
-  const decoded = decodeShareHash(hash, evaluate);
-  if (decoded.ok) {
-    const { vertices, roads, buildingType } = decoded.state;
-    app.act({ type: 'loadPlot', vertices, roads, buildingType });
-    return;
-  }
-  app.act({ type: 'showNotice', text: linkFailedMessage(app.store.getState().editor.vertices.length > 0) });
-}
-
-function drawPlot(app: App, ring: Ring): void {
-  app.act(...ring.map((point): AppAction => ({ type: 'addVertex', point })), { type: 'closePlot' });
-}
-
-function chooseRoad(app: App, edgeIndex: number, widthText: string): void {
-  app.act({ type: 'toggleRoadEdge', index: edgeIndex }, { type: 'setRoadWidthText', edgeIndex, text: widthText });
-}
-
 function sumOfFloors(floors: readonly { areaM2: number }[]): number {
   return floors.reduce((sum, f) => sum + f.areaM2, 0);
 }
-
-/** The formatters put a non-breaking space before the unit; assertions compare plain text. */
-const plain = (text: string): string => text.replace(/\u00a0/g, ' ');
 
 /** A road centreline running east-west, `y` metres north of the map centre. */
 const eastWestRoad = (y: number): RoadLine => plotFromMetres(TEST_ORIGIN, [[-50, y], [50, y]]);

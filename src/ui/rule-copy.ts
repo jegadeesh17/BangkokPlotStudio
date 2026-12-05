@@ -1,10 +1,21 @@
 // Plain-language wording for the rules list (AC-98, AC-99): a short title and one sentence per rule, written for a property
 // developer rather than an architect. The engine's own limit text and source stay in the panel, behind a "Details" disclosure.
 // Pure: no document access, so it is tested in Node.
-import type { EvaluateResult, RuleId, RuleLine } from '../rules';
+import type { BuildingType, EvaluateResult, RuleId, RuleLine } from '../rules';
 import { formatArea, formatMetres, formatValue, superscriptUnits } from './format';
 
-type OkResult = Extract<EvaluateResult, { status: 'ok' }>;
+export type OkResult = Extract<EvaluateResult, { status: 'ok' }>;
+
+/** The building types' names as the panel shows them. */
+export const TYPE_LABELS: Record<BuildingType, string> = { condominium: 'Condominium', office: 'Office' };
+
+/** The building types' names inside a sentence, with their article. */
+export const TYPE_WITH_ARTICLE: Record<BuildingType, string> = { condominium: 'a condominium', office: 'an office' };
+
+/** The road a width cap applies below: "a narrow road" until the cap's road width is known. */
+export function roadPhrase(minRoadM: number | null | undefined): string {
+  return minRoadM == null ? 'a narrow road' : `a road under ${formatMetres(minRoadM)}`;
+}
 
 export interface RuleCopy {
   title: string;
