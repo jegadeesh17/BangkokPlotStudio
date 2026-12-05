@@ -355,7 +355,7 @@ async function checkPanelStates(browser) {
   await roadOn(0, 4);
   await roadOn(1, 16);
   await page.waitForSelector('.road-row', { timeout: 10_000 });
-  await page.waitForFunction(() => document.querySelectorAll('.road-row input').length === 2, null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelectorAll('.road-row input[type="text"]').length === 2, null, { timeout: 10_000 });
   check((await count('.road-row')) === 2, 'two road edges each show a width input (AC-11)');
 
   // AC-21 and AC-31: every rule shows its limit and source; every checklist line shows values and a pass or fail badge.
@@ -515,7 +515,7 @@ async function checkRoadSuggestion(browser) {
   );
   await page.waitForFunction(() => /Suggested road edge/.test(document.querySelector('#panel')?.innerText ?? ''), null, { timeout: 10_000 });
   check(await page.locator('.road-row .tag.suggested').isVisible(), 'the road row carries the "Suggested" label (AC-60)');
-  check((await page.locator('.road-row input').inputValue()) === '' && suggested[0].widthM === null, 'the suggested edge has an empty width box (AC-61, AC-64)');
+  check((await page.locator('.road-row input[type="text"]').inputValue()) === '' && suggested[0].widthM === null, 'the suggested edge has an empty width box (AC-61, AC-64)');
   check((await page.locator('.design').count()) === 0, 'no designs are shown until a width is typed on the suggested edge (AC-61)');
 
   // AC-65: dragging a corner neither moves nor adds a suggestion.
@@ -543,10 +543,10 @@ async function checkRoadSuggestion(browser) {
     `clicking the suggested edge keeps it as a road without its label and with no width (${JSON.stringify(kept)}) (AC-104)`,
   );
   check(!(await page.locator('.road-row .tag.suggested').isVisible()) && (await page.locator('.road-row').count()) === 1, 'the "Suggested" label is gone and the road row is still there after the click (AC-104)');
-  check((await page.locator('.road-row input').inputValue()) === '' && (await page.locator('.design').count()) === 0, 'the road-width box stays empty and no designs appear until a width is typed (AC-104)');
+  check((await page.locator('.road-row input[type="text"]').inputValue()) === '' && (await page.locator('.design').count()) === 0, 'the road-width box stays empty and no designs appear until a width is typed (AC-104)');
 
   // Typing the width confirms it: the label goes, and the designs appear.
-  await page.fill('.road-row input', '12');
+  await page.fill('.road-row input[type="text"]', '12');
   await page.waitForSelector('.design', { state: 'attached', timeout: 10_000 });
   const confirmed = await roads();
   check(confirmed.length === 1 && confirmed[0].suggested === false && confirmed[0].widthM === 12, 'typing the width confirms the suggested edge and shows the designs (AC-61)');
@@ -682,12 +682,12 @@ async function checkResultsSummary(browser) {
   console.log(`screenshot: ${SHOT_SUMMARY}`);
 
   // AC-97: a width typed in the road box updates the summary and the box keeps focus. 7 m is too narrow for the tower.
-  const road = page.locator('.road-row input').first();
+  const road = page.locator('.road-row input[type="text"]').first();
   await road.click();
   await page.keyboard.press('Control+A');
   await page.keyboard.type('7');
   const typed = await eventually(() => resultRow('Result').locator('td').nth(1).innerText(), (t) => /^Fail/.test(t), 5_000);
-  const stillFocused = await page.evaluate(() => document.activeElement?.matches('.road-row input') === true && document.activeElement.value === '7');
+  const stillFocused = await page.evaluate(() => document.activeElement?.matches('.road-row input[type="text"]') === true && document.activeElement.value === '7');
   check(/^Fail/.test(typed) && /road is 7\s*m wide/i.test(typed), `typing 7 in the road width box turns Design B to Fail with its reason in the summary (${JSON.stringify(typed)}) (AC-97)`);
   check(stillFocused, 'the road width box keeps keyboard focus while the summary updates (AC-97)');
 
@@ -739,7 +739,8 @@ async function checkResultsSummary(browser) {
   const reasonBox = await page.locator('.summary-limit-reason').boundingBox();
   const capRowBox = await resultRow('Floor area').boundingBox();
   const capPanel = await page.locator('#panel').boundingBox();
-  check(inside(reasonBox, capPanel) && inside(capRowBox, capPanel), 'with the reason line shown, the headline reason and the Floor area row are still inside the visible panel (AC-96)');
+  const boxEnds = (b) => b && `${Math.round(b.y)}-${Math.round(b.y + b.height)}`;
+  check(inside(reasonBox, capPanel) && inside(capRowBox, capPanel), `with the reason line shown, the headline reason (${boxEnds(reasonBox)}) and the Floor area row (${boxEnds(capRowBox)}) are still inside the visible panel (${boxEnds(capPanel)}) (AC-96)`);
   await page.screenshot({ path: SHOT_SUMMARY_OFFICE });
   console.log(`screenshot: ${SHOT_SUMMARY_OFFICE}`);
 
@@ -748,7 +749,7 @@ async function checkResultsSummary(browser) {
   await page.locator('.rule .rule-details summary').nth(2).click();
   const openedOne = await detailsOpen();
   check(openedOne[2] === true && openedOne.filter(Boolean).length === 1, 'opening the third rule Details opens only that one (AC-98)');
-  const roadBox = page.locator('.road-row input').first();
+  const roadBox = page.locator('.road-row input[type="text"]').first();
   await roadBox.click();
   await page.keyboard.press('Control+A');
   await page.keyboard.type('9');
@@ -756,7 +757,7 @@ async function checkResultsSummary(browser) {
   await page.keyboard.type('.5');
   const rebuilt = await eventually(() => resultRow('Result').locator('td').nth(1).innerText(), (t) => /road is 9\.5\s*m wide/i.test(t), 5_000);
   const openAfter = await detailsOpen();
-  const focusKept = await page.evaluate(() => document.activeElement?.matches('.road-row input') === true && document.activeElement.value === '9.5');
+  const focusKept = await page.evaluate(() => document.activeElement?.matches('.road-row input[type="text"]') === true && document.activeElement.value === '9.5');
   check(openAfter[2] === true && openAfter.filter(Boolean).length === 1, `the opened Details stays open after typing a road width (${JSON.stringify(openAfter)}; ${JSON.stringify(rebuilt)}) (AC-98)`);
   check(focusKept, 'the road width box keeps focus while the results rebuild (AC-98)');
   // A new plot starts with every Details closed again.
@@ -764,6 +765,144 @@ async function checkResultsSummary(browser) {
   await eventually(detailsOpen, (o) => o.length > 0, 5_000);
   check((await detailsOpen()).every((open) => !open), 'loading another example plot closes every Details (AC-98)');
   await page.context().close();
+}
+
+// The road-width slider beside each width box (AC-110 to AC-115): range and marks, setting it, typing against it, the keyboard, and a phone.
+async function checkRoadWidthSlider(browser) {
+  const addressHash = (p) => p.evaluate(() => window.location.hash);
+  const loadP1 = (p, roads) =>
+    p.evaluate(({ ring, roads }) => window.__plotStudio.dispatch({ type: 'loadPlot', vertices: ring, roads }), { ring: P1, roads });
+  const flat = (text) => text.replace(/\s/g, ' ');
+  const sliderOf = (p, order = 0) => p.locator('.road-row').nth(order).locator('input[type="range"]');
+  const boxOf = (p, order = 0) => p.locator('.road-row').nth(order).locator('input[type="text"]');
+  const resultRow = (p) => p.locator('.summary-table tbody tr').filter({ has: p.locator('th:text-is("Result")') });
+  // The page redraws on the next animation frame, so a value is read again until it is the wanted one.
+  const settledText = (locator, want) => eventually(() => locator.inputValue(), (v) => v === want, 3_000);
+
+  const page = await openApp(browser, { width: 1440, height: 900 });
+  await loadP1(page, [{ edgeIndex: 0, widthM: 12 }]);
+  await page.waitForSelector('.summary', { state: 'attached', timeout: 10_000 });
+  const slider = sliderOf(page);
+  const box = boxOf(page);
+
+  // AC-110: a range slider of 3 to 30 m in 0.5 m steps beside the box, with the two marks. The box stays.
+  check((await page.locator('.road-row input[type="range"]').count()) === 1 && (await box.count()) === 1, 'the road row has its width box and one range slider (AC-110)');
+  const attrs = await slider.evaluate((el) => ({ min: el.min, max: el.max, step: el.step, value: el.value, list: [...(el.list?.options ?? [])].map((o) => o.value) }));
+  check(attrs.min === '3' && attrs.max === '30' && attrs.step === '0.5' && attrs.value === '12', `the slider runs ${attrs.min} to ${attrs.max} in steps of ${attrs.step} and sits at the 12 m road (${attrs.value}) (AC-110)`);
+  check(JSON.stringify(attrs.list) === JSON.stringify(['10', '12']), `the slider's datalist marks 10 and 12 m (${JSON.stringify(attrs.list)}) (AC-110)`);
+  const marks = await page.locator('.road-row .road-mark').allInnerTexts();
+  check(JSON.stringify(marks.map(flat)) === JSON.stringify(['10 m · tower', '12 m · office over 5,000 m²']), `the visible marks read ${JSON.stringify(marks)} (AC-110)`);
+  check((await page.locator('.road-row .road-mark').first().isVisible()) && (await page.locator('.road-row .road-mark').nth(1).isVisible()), 'both marks are visible (AC-110)');
+  const sliderBox = await slider.boundingBox();
+  check(sliderBox !== null && sliderBox.height >= 44, `the slider is at least 44 px tall (${sliderBox && Math.round(sliderBox.height)} px) (AC-110)`);
+  // The marks sit on the track's scale: the 10 m label ends at its value's place and the 12 m label starts at its own.
+  const markX = await page.locator('.road-row .road-mark').evaluateAll((els) => els.map((el, i) => el.getBoundingClientRect()[i === 0 ? 'right' : 'left']));
+  const thumb = 24;
+  const expectX = (value) => sliderBox.x + thumb / 2 + (sliderBox.width - thumb) * ((value - 3) / 27);
+  check(Math.abs(markX[0] - expectX(10)) <= 2 && Math.abs(markX[1] - expectX(12)) <= 2, `the marks sit at 10 m and 12 m along the track (${markX.map(Math.round)} against ${[10, 12].map((v) => Math.round(expectX(v)))}) (AC-110)`);
+
+  // AC-114: the accessible name carries the row's road label.
+  const title = (await page.locator('.road-row .road-title').first().innerText()).trim();
+  const name = await slider.getAttribute('aria-label');
+  check(title !== '' && name !== null && name.includes(title) && (await page.getByRole('slider', { name: new RegExp(title) }).count()) === 1, `the slider's accessible name "${name}" names the row's road "${title}" (AC-114)`);
+
+  // AC-111: setting the slider updates the box, the summary and the page address without a reload.
+  const historyBefore = await page.evaluate(() => window.history.length);
+  const resultBefore = flat(await resultRow(page).innerText());
+  await slider.fill('7');
+  const narrow = await eventually(() => resultRow(page).innerText().then(flat), (t) => t !== resultBefore, 5_000);
+  check((await settledText(box, '7')) === '7' && narrow !== resultBefore, `setting the slider to 7 puts 7 in the box and changes the summary (${JSON.stringify(narrow)}) (AC-111)`);
+  check((await eventually(() => addressHash(page), (h) => h.includes('r=0:7'), 5_000)).endsWith('r=0:7'), 'the page address carries the 7 m road after the slider moves (AC-111)');
+  await slider.fill('10.5');
+  check((await settledText(box, '10.5')) === '10.5' && (await eventually(() => addressHash(page), (h) => h.includes('r=0:10.5'), 5_000)).endsWith('r=0:10.5'), 'a half-metre slider value reaches the box and the address as 10.5 (AC-111)');
+  const widened = await eventually(() => resultRow(page).innerText().then(flat), (t) => !/7 m wide/.test(t), 5_000);
+  check(!/7 m wide/.test(widened), `the summary stops blaming the 7 m road once the slider is at 10.5 (${JSON.stringify(widened)}) (AC-111)`);
+  check((await page.evaluate(() => window.history.length)) === historyBefore, 'moving the slider adds no history entries (AC-111, AC-76)');
+  // A real drag along the track: the thumb ends where the pointer is, and the box shows that value.
+  const dragTo = expectX(20);
+  const y = sliderBox.y + sliderBox.height / 2;
+  await page.mouse.move(expectX(10.5), y);
+  await page.mouse.down();
+  await page.mouse.move(dragTo, y, { steps: 6 });
+  await page.mouse.up();
+  const dragged = Number(await slider.inputValue());
+  await settledText(box, String(dragged));
+  check(Math.abs(dragged - 20) <= 0.5 && Number(await box.inputValue()) === dragged, `dragging the thumb to the 20 m place gives ${dragged} in the slider and the box (AC-111)`);
+
+  // AC-112: typing a valid width moves the slider while the caret stays in the box, even a character at a time.
+  await box.click();
+  await page.keyboard.press('Control+A');
+  await page.keyboard.type('12.3', { delay: 100 });
+  check((await slider.inputValue()) === '12.5', `typing 12.3 moves the slider to the nearest half metre (${await slider.inputValue()}) (AC-112)`);
+  check(await box.evaluate((el) => document.activeElement === el && el.value === '12.3' && el.selectionStart === 4 && el.selectionEnd === 4), 'focus and the caret stay in the box while the slider follows (AC-112)');
+  const rowKept = await page.locator('.road-row').first().evaluate((el) => (window.__rowBefore = el) && true);
+  await page.keyboard.type('4', { delay: 100 });
+  check(rowKept && (await page.locator('.road-row').first().evaluate((el) => el === window.__rowBefore)) && (await box.evaluate((el) => document.activeElement === el)), 'the road row is the same element after another keystroke (AC-112)');
+
+  // AC-113: a width outside the range keeps its text and parks the slider at the end; a rejected one keeps the previous position.
+  await box.fill('2');
+  const slider2 = await settledText(slider, '3');
+  check((await box.inputValue()) === '2' && slider2 === '3', `a typed 2 stays in the box and the slider sits at 3 (box ${await box.inputValue()}, slider ${slider2}) (AC-113)`);
+  await box.fill('40');
+  const slider40 = await settledText(slider, '30');
+  check((await box.inputValue()) === '40' && slider40 === '30', `a typed 40 stays in the box and the slider sits at 30 (box ${await box.inputValue()}, slider ${slider40}) (AC-113)`);
+  check((await eventually(() => addressHash(page), (h) => h.endsWith('r=0:40'), 5_000)).endsWith('r=0:40'), 'the results and the address use the typed 40 m road although the slider ends at 30 m (AC-113)');
+  await box.fill('16');
+  await settledText(slider, '16');
+  await box.fill('abc');
+  await eventually(() => page.locator('.road-row .field-error').first().isVisible(), Boolean, 3_000);
+  check((await slider.inputValue()) === '16' && (await page.locator('.road-row .field-error').first().isVisible()), 'a rejected width shows its message and the slider stays at the last valid 16 m (AC-113)');
+  await box.fill('12');
+  await settledText(slider, '12');
+
+  // AC-114: Tab reaches the slider, and an arrow key moves it 0.5 m with the same effect as dragging it.
+  await box.click();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  check(await slider.evaluate((el) => document.activeElement === el), 'Tab from the width box reaches the slider (AC-114)');
+  await page.keyboard.press('ArrowRight');
+  const arrowed = await settledText(box, '12.5');
+  check(arrowed === '12.5' && (await slider.inputValue()) === '12.5', `ArrowRight adds half a metre (box ${arrowed}, slider ${await slider.inputValue()}) (AC-114)`);
+  check((await eventually(() => addressHash(page), (h) => h.includes('r=0:12.5'), 5_000)).endsWith('r=0:12.5'), 'the arrow key reaches the page address (AC-114, AC-111)');
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowLeft');
+  const lowered = await settledText(box, '11.5');
+  check(lowered === '11.5', `two ArrowLeft presses take it to 11.5 (${lowered}) (AC-114)`);
+  // The ring is drawn on the thumb, which a script cannot read as computed style, so the rule that draws it is read from the style sheet.
+  check(await page.evaluate(() => [...document.styleSheets].flatMap((sheet) => [...sheet.cssRules]).some((rule) => /:focus-visible::-webkit-slider-thumb/.test(rule.selectorText ?? '') && /outline:\s*3px solid/.test(rule.style.cssText))), 'the focused slider has a visible focus ring on its thumb (AC-114)');
+  await page.screenshot({ path: join(SHOT_DIR, 'plot-studio-road-slider-1440x900.png') });
+  await page.context().close();
+
+  // AC-115: at 390 x 844 with two road edges, each box and slider is visible and nothing scrolls sideways.
+  const phone = await openApp(browser, { width: 390, height: 844 });
+  await loadP1(phone, [{ edgeIndex: 0, widthM: 12 }, { edgeIndex: 1, widthM: 16 }]);
+  await phone.waitForSelector('.summary', { state: 'attached', timeout: 10_000 });
+  check((await phone.locator('.road-row').count()) === 2, 'two road rows are shown at 390 x 844 (AC-115)');
+  for (const order of [0, 1]) {
+    await boxOf(phone, order).scrollIntoViewIfNeeded();
+    const shapes = await phone.evaluate((n) => {
+      const row = document.querySelectorAll('.road-row')[n];
+      const rect = (el) => {
+        const r = el.getBoundingClientRect();
+        return { left: r.left, right: r.right, width: r.width, height: r.height };
+      };
+      return { box: rect(row.querySelector('input[type="text"]')), slider: rect(row.querySelector('input[type="range"]')), marks: [...row.querySelectorAll('.road-mark')].map((el) => rect(el)), row: rect(row) };
+    }, order);
+    const inside = (r) => r.width > 0 && r.height > 0 && r.left >= 0 && r.right <= 390;
+    check(inside(shapes.box) && inside(shapes.slider) && shapes.slider.height >= 44, `road ${order + 1}: the box (${Math.round(shapes.box.width)} px) and the slider (${Math.round(shapes.slider.width)} px) are on screen at 390 px (AC-115)`);
+    check(shapes.marks.every((r) => inside(r) && r.right <= shapes.row.right), `road ${order + 1}: both marks fit inside the row at 390 px (AC-115)`);
+    check((await sliderOf(phone, order).isVisible()) && (await boxOf(phone, order).isVisible()), `road ${order + 1}: the box and the slider are visible (AC-115)`);
+  }
+  await sliderOf(phone, 1).fill('18');
+  check((await settledText(boxOf(phone, 1), '18')) === '18' && (await boxOf(phone, 0).inputValue()) === '12', 'the second slider sets its own box and leaves the first road alone (AC-115)');
+  const wide = await phone.evaluate(() => {
+    const panel = document.getElementById('panel');
+    return { page: document.documentElement.scrollWidth - window.innerWidth, panel: panel.scrollWidth - panel.clientWidth };
+  });
+  check(wide.page <= 0 && wide.panel <= 0, `no horizontal scroll of the page (${wide.page} px) or the panel (${wide.panel} px) at 390 x 844 with two roads (AC-115)`);
+  await phone.locator('.road-list').scrollIntoViewIfNeeded();
+  await phone.screenshot({ path: join(SHOT_DIR, 'plot-studio-road-slider-390x844.png') });
+  await phone.context().close();
 }
 
 // Building type and Thai land units, on plot P1 with a 12 m road (AC-40, AC-41, AC-44, AC-48, AC-66, AC-69). Its own page.
@@ -783,7 +922,7 @@ async function checkBuildingTypeAndThaiUnits(browser) {
   const snapshot = async () => ({
     roadRows: await page.locator('.road-row').count(),
     roadHint: flat(await page.locator('.road-row .road-hint').first().innerText()),
-    roadWidth: await page.locator('.road-row input').inputValue(),
+    roadWidth: await page.locator('.road-row input[type="text"]').inputValue(),
     plotArea: flat(await page.locator('.step .facts dd').first().innerText()),
     totalA: await floorArea('A'),
     totalB: await floorArea('B'),
@@ -980,7 +1119,7 @@ async function checkRuleStepper(browser) {
   await stepTo('setbacks');
   const setbacksBefore = await eventually(caption, (c) => c.startsWith('Setbacks'));
   check((await selectedStep()) === 'setbacks', 'switching the design keeps the selected step (AC-56)');
-  await page.fill('.road-row input', '16');
+  await page.fill('.road-row input[type="text"]', '16');
   const widened = await eventually(caption, (c) => c.startsWith('Setbacks') && c !== setbacksBefore, 15_000);
   check((await selectedStep()) === 'setbacks' && widened !== setbacksBefore, `a new road width keeps the step and recomputes its caption ("${setbacksBefore}" to "${widened}") (AC-57)`);
 
@@ -1136,7 +1275,7 @@ async function checkTileFailureNotice(browser) {
 
   // The notice is not in the panel's way: a road width typed while it is up is applied, and the results are still drawn.
   // Clicking the box fails if the notice covers it, so this also checks that the notice does not block the panel (AC-106).
-  await page.locator('.road-row input').first().click({ timeout: 5_000 });
+  await page.locator('.road-row input[type="text"]').first().click({ timeout: 5_000 });
   await page.keyboard.press('Control+A');
   await page.keyboard.type('30');
   const applied = await eventually(() => page.evaluate(() => window.__plotStudio.roads().some((r) => r.widthM === 30)), Boolean, 10_000);
@@ -1185,7 +1324,7 @@ async function checkEngineErrorRecovery(browser) {
   check((await panelText(page)).includes('The calculation failed'), 'a forced engine error shows the error message (AC-88)');
   check((await page.locator('.design').count()) === 0, 'no design card is shown while the engine reports an error (AC-88)');
 
-  const widthBox = page.locator('.road-row input');
+  const widthBox = page.locator('.road-row input[type="text"]');
   check((await page.locator('.road-row').count()) === 1 && (await widthBox.isVisible()), 'the road row stays visible while the engine reports an error (AC-88)');
   check((await widthBox.isEnabled()) && (await widthBox.isEditable()), 'the road width box stays enabled and editable (AC-88)');
   check((await page.locator('[data-action="remove-road"]').isEnabled()) && (await page.locator('[data-action="clear"]').isEnabled()), 'the remove control and Clear stay enabled (AC-88)');
@@ -1298,7 +1437,7 @@ async function checkTallTowerFraming(browser) {
 async function checkReframeAfterWidthChange(browser) {
   const page = await openApp(browser, { width: 1440, height: 900 });
   await page.locator('[data-example="regular"]').click();
-  await page.waitForSelector('.road-row input', { timeout: 10_000 });
+  await page.waitForSelector('.road-row input[type="text"]', { timeout: 10_000 });
   await page.waitForSelector('.design', { state: 'attached', timeout: 10_000 });
   await page.click('[data-action="show-B"]');
   await page.waitForFunction(() => document.querySelector('#design-panel-B')?.hidden === false, null, { timeout: 5_000 });
@@ -1314,7 +1453,7 @@ async function checkReframeAfterWidthChange(browser) {
   const before = await tallest();
   const cameraBefore = await camera(page);
 
-  await page.fill('.road-row input', '30');
+  await page.fill('.road-row input[type="text"]', '30');
   const after = await eventually(tallest, (m) => Math.abs(m - before) >= 3, 10_000);
   check(Math.abs(after - before) >= 3, `widening the road from 12 m to 30 m moves the tallest design from ${before} m to ${after} m, by 3 m or more (AC-105)`);
   await page.waitForTimeout(1000);
@@ -1451,7 +1590,7 @@ async function checkShareLink(browser) {
   const results = async (p) => ({
     buildingType: await p.locator('#panel input[name="building-type"]:checked').getAttribute('value'),
     plotArea: flat(await p.locator('.step .facts dd').first().innerText()),
-    roadWidth: await p.locator('.road-row input').inputValue(),
+    roadWidth: await p.locator('.road-row input[type="text"]').inputValue(),
     roads: await p.evaluate(() => window.__plotStudio.roads().map(({ edgeIndex, widthM }) => ({ edgeIndex, widthM }))),
     // textContent also reads the card that is hidden; the first figure on a design card is its floor area.
     totalA: await p.evaluate(() => document.querySelector('#design-panel-A .facts dd')?.textContent.replace(/[^0-9.]/g, '') ?? ''),
@@ -1485,10 +1624,10 @@ async function checkShareLink(browser) {
   check(original.buildingType === 'office' && /^2,00\d m²/.test(original.plotArea) && original.roadWidth === '12', `the sharing page shows Office, ${original.plotArea} and a 12 m road (AC-77)`);
 
   // A change shows up in the address: widening the road changes the link, and the link before it was valid.
-  await page.locator('.road-row input').fill('10');
+  await page.locator('.road-row input[type="text"]').fill('10');
   const widened = await eventually(() => addressHash(page), (h) => h.includes('r=0:10'), 5_000);
   check(widened.includes('r=0:10') && widened !== hash, 'typing a different road width updates the address (AC-76)');
-  await page.locator('.road-row input').fill('12');
+  await page.locator('.road-row input[type="text"]').fill('12');
   await eventually(() => addressHash(page), (h) => h === hash, 5_000);
 
   // AC-78: "Copy link" copies the address and says so.
@@ -1671,7 +1810,7 @@ async function checkPageContainedAndPanelLayout(browser) {
       await eventually(() => page.locator('.step-choice:not(.is-applied)').count(), (n) => n > 0, 5_000);
       // The border colour eases over a moment when a step stops being applied; read it once it has settled.
       const stepBorder = () => page.evaluate(() => getComputedStyle(document.querySelector('.step-choice:not(.is-applied) .choice-face')).borderTopColor);
-      const inputBorder = () => page.evaluate(() => getComputedStyle(document.querySelector('.road-row input')).borderTopColor);
+      const inputBorder = () => page.evaluate(() => getComputedStyle(document.querySelector('.road-row input[type="text"]')).borderTopColor);
       const plain = await inputBorder();
       await eventually(stepBorder, (colour) => colour === plain, 3_000);
       const ratios = await page.evaluate(() => {
@@ -1691,8 +1830,8 @@ async function checkPageContainedAndPanelLayout(browser) {
           return { selector, border, ratio: ratio(border, behind) };
         };
         return [
-          read('.road-row input', 'self'),
-          read('.road-row input', 'page'),
+          read('.road-row input[type="text"]', 'self'),
+          read('.road-row input[type="text"]', 'page'),
           read('.building-type .choice-input:not(:checked) + .choice-face', 'page'),
           read('.step-choice:not(.is-applied) .choice-face', 'page'),
         ];
@@ -1812,7 +1951,7 @@ async function main() {
     check(text.includes('Design A') && text.includes('Design B'), 'both designs are listed (AC-28)');
     check((await page.locator('.design').count()) === 2, 'two design cards with checklists');
     check((await page.locator('.design .check').count()) > 4, 'checklists have lines with pass or fail');
-    check((await page.locator('.road-row input').count()) === 1, 'a road-width input is shown for the chosen edge (AC-09)');
+    check((await page.locator('.road-row input[type="text"]').count()) === 1, 'a road-width input is shown for the chosen edge (AC-09)');
 
     // Real buildings under the plot are hidden while it is drawn (AC-26) and that follows a vertex move (AC-37).
     const underP1 = await buildingsTouching(page, P1);
@@ -1875,12 +2014,12 @@ async function main() {
     await settle(page);
     await page.screenshot({ path: SHOT_DESIGN_B });
     console.log(`screenshot: ${SHOT_DESIGN_B}`);
-    await page.fill('.road-row input', 'abc');
+    await page.fill('.road-row input[type="text"]', 'abc');
     // The panel redraws on the next animation frame, so wait for the message instead of reading it at once.
     await page.waitForSelector('.field-error', { timeout: 5_000 });
     check((await page.locator('.field-error').innerText()).length > 0, 'a bad road width shows a message (AC-10)');
     check((await page.locator('.design').count()) === 2, 'previous results stay while the width is invalid (AC-10)');
-    await page.fill('.road-row input', '12');
+    await page.fill('.road-row input[type="text"]', '12');
 
     // Drag a vertex through the hook, as the editor would: results update without a reload (AC-37). The panel is first
     // allowed to settle on the corrected width, so the change waited for below can only come from the vertex move.
@@ -1997,11 +2136,11 @@ async function main() {
       await page.waitForTimeout(300);
       await page.mouse.click(...at(mid));
     }
-    await page.waitForSelector('.road-row input', { timeout: 10_000 });
+    await page.waitForSelector('.road-row input[type="text"]', { timeout: 10_000 });
     const roadsAfterPick = await page.evaluate(() => window.__plotStudio.roads());
     check(roadsAfterPick.length === 1 && roadsAfterPick[0].edgeIndex === 0, 'the wanted plot edge is the road, by suggestion or by clicking it, and its width input is shown (AC-09, AC-62)');
     // Typing keeps the box focused: the panel must not rebuild or move it between keystrokes (AC-09).
-    const roadInput = page.locator('.road-row input');
+    const roadInput = page.locator('.road-row input[type="text"]');
     await roadInput.click();
     await page.keyboard.type('12', { delay: 120 });
     // The chosen tab (B, left over from earlier) decides which card is visible, so wait for the cards to exist.
@@ -2028,6 +2167,7 @@ async function main() {
     await checkRoadSuggestion(browser);
     await checkExampleSites(browser);
     await checkResultsSummary(browser);
+    await checkRoadWidthSlider(browser);
     await checkBuildingTypeAndThaiUnits(browser);
     await checkRuleStepper(browser);
     await checkShareLink(browser);

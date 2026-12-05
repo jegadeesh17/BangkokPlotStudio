@@ -67,6 +67,12 @@
   --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
 
   --panel-width: 27rem;
+
+  /* Road-width slider: the thumb size and the value range, so the mark labels sit on the same scale as the track */
+  --slider-thumb: 1.5rem;
+  --slider-track: 0.25rem;
+  --slider-min: 3;
+  --slider-max: 30;
 }
 
 *,
@@ -631,6 +637,103 @@ summary:focus-visible {
 .input-unit input[aria-invalid='true'] {
   border-color: var(--fail);
   background: var(--fail-bg);
+}
+
+/* Road-width slider: the same width as the box, on a range of 3 to 30 m. The box stays; typed widths outside the range keep working. */
+.road-slider {
+  display: grid;
+  gap: 0;
+}
+
+.road-slider input[type='range'] {
+  appearance: none;
+  width: 100%;
+  min-height: 2.75rem;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.road-slider input[type='range']::-webkit-slider-runnable-track {
+  height: var(--slider-track);
+  background: var(--line-strong);
+  border-radius: var(--radius);
+}
+
+.road-slider input[type='range']::-moz-range-track {
+  height: var(--slider-track);
+  background: var(--line-strong);
+  border-radius: var(--radius);
+}
+
+.road-slider input[type='range']::-webkit-slider-thumb {
+  appearance: none;
+  width: var(--slider-thumb);
+  height: var(--slider-thumb);
+  margin-top: calc((var(--slider-track) - var(--slider-thumb)) / 2);
+  background: var(--accent);
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  box-shadow: var(--shadow);
+}
+
+.road-slider input[type='range']::-moz-range-thumb {
+  width: var(--slider-thumb);
+  height: var(--slider-thumb);
+  box-sizing: border-box;
+  background: var(--accent);
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  box-shadow: var(--shadow);
+}
+
+/* The focus ring goes round the thumb, not the whole control, so it does not cut through the mark labels under the track. */
+.road-slider input[type='range']:focus-visible {
+  outline: none;
+}
+
+.road-slider input[type='range']:focus-visible::-webkit-slider-thumb {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.road-slider input[type='range']:focus-visible::-moz-range-thumb {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* Labels at the 10 m and 12 m thresholds, on one line under the track. Each leader line stands at its value on the same scale as
+   the track: the 10 m label ends at its line and the 12 m label starts at its line, so the two never overlap. The labels take the
+   empty space under the thumb and let pointer events through to the slider. */
+.road-marks {
+  position: relative;
+  height: calc(var(--text-sm) * var(--leading-body));
+  margin-top: calc(-1 * var(--space-2));
+  overflow-x: clip;
+  font-size: var(--text-sm);
+  line-height: var(--leading-body);
+  color: var(--ink-soft);
+  pointer-events: none;
+}
+
+.road-mark {
+  position: absolute;
+  top: 0;
+  left: calc(var(--slider-thumb) / 2 + (100% - var(--slider-thumb)) * (var(--mark) - var(--slider-min)) / (var(--slider-max) - var(--slider-min)));
+  white-space: nowrap;
+}
+
+.road-mark[data-mark='10'] {
+  --mark: 10;
+  padding-right: var(--space-1);
+  border-right: 1px solid var(--line-strong);
+  transform: translateX(-100%);
+}
+
+.road-mark[data-mark='12'] {
+  --mark: 12;
+  padding-left: var(--space-1);
+  border-left: 1px solid var(--line-strong);
 }
 
 .field-error {
