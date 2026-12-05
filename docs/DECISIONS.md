@@ -34,6 +34,8 @@ Why the tool is scoped and built the way it is, including the calls we made wher
 | [ADR-0028](#adr-0028-threejs-not-pursued-in-the-second-release) | three.js not pursued in the second release | Accepted | 2026-12-04 |
 | [ADR-0029](#adr-0029-clicking-a-suggested-road-edge-confirms-it) | Clicking a suggested road edge confirms it | Accepted | 2026-12-05 |
 | [ADR-0030](#adr-0030-third-release-is-presentation-only) | Third release is presentation-only | Accepted | 2026-12-05 |
+| [ADR-0031](#adr-0031-open-space-on-the-map-computed-by-the-rules-engine) | Open space on the map computed by the rules engine | Accepted | 2026-12-05 |
+| [ADR-0032](#adr-0032-what-if-lines-computed-by-re-running-the-rules-engine) | What-if lines computed by re-running the rules engine | Accepted | 2026-12-05 |
 
 ## ADR-0001: Model the 2013 Comprehensive Plan, not the 2026 draft
 
@@ -647,3 +649,48 @@ The rules engine (`src/rules/`), its types and the shared-link format version 1 
 - Plain-language rule text lives apart from the engine's limit text, so a future rule change must update both; a test that every rule id has an entry catches a missing one, but not a sentence that has drifted from the law.
 - The summary repeats figures that also appear in the design cards; both read the same result, so they cannot disagree.
 - The 3 m and 0.8 s reframe thresholds and the 5-in-10 s notice threshold are judgement calls, not measured; they live as named constants so they can be tuned.
+
+## ADR-0031: Open space on the map computed by the rules engine
+
+Date: 2026-12-05
+Status: Accepted
+
+### Context
+The fourth release shades on the map the ground the selected design leaves uncovered (AC-124 to AC-127), and its area must match the open-space figure in that design's checklist within 1 m² (AC-125). Drawing it needs a polygon difference: the plot minus the design's ground-floor footprint. Today every polygon operation lives in the rules engine (`src/rules/`, [ADR-0018](#adr-0018-geometry-clipper2-in-a-local-metric-plane-plus-a-small-hand-written-kernel)), and the engine's result has no open-space shape, only its area.
+
+### Options Considered
+- Compute the difference in the app or render layer from the plot ring and `floors[0].footprint`: no engine change, but polygon operations would leave the engine, and the shape could drift from the engine's own area figure (different plane, different rounding).
+- A separate engine call that returns the open-space shape for a design: a second public function to keep in step with `evaluate`.
+- Add the shape to the existing `Design` result as an optional field, computed where `openSpaceM2` is computed.
+
+### User's Chosen Architecture
+The project owner chose the third option. `Design` gains `openSpaceGround?: MultiPolygon` in longitude/latitude: the plot minus `floors[0].footprint`, computed in the engine's local plane with the same polygon operations and converted once. It is absent when the design has no floors. Invariant, checked by an engine test on the examples and the edge-case plots: the area of `openSpaceGround` equals `design.openSpaceM2` within 1 m². `src/rules/index.ts` exports it through the existing `Design` type. The renderer only draws it; `buildScene` copies it into the scene for the shown design. A second optional field, `permeableGround?: MultiPolygon` (a shape inside `openSpaceGround` whose area equals `permeableM2` within 1 m²), is reserved for the optional permeable shading (AC-128) and is added only if that criterion is built. A new structural rule makes the boundary checkable: only files under `src/rules/` import the polygon library.
+
+The fields are additive and optional, so `evaluate`'s existing values, the canned test fixture (which leaves them out) and the shared-link format version 1 are unchanged.
+
+### Explicit Trade-offs Accepted
+- The engine result grows by one polygon per design, recomputed on every `evaluate` call (one more difference and conversion per design), even when the map does not show it.
+- The engine now carries a field that exists only to be drawn; we accept that because the alternative puts geometry outside the module that owns it.
+
+## ADR-0032: What-if lines computed by re-running the rules engine
+
+Date: 2026-12-05
+Status: Accepted
+
+### Context
+The fourth release tells the developer what a wider road or the other building type would allow (AC-116 to AC-123). Each line must show exactly what the tool shows after the developer makes that change (AC-122), must update within 1 s of the last input change, and must not slow the main computation below its under-100 ms bound (AC-38, AC-92). The same release adds a road-width slider (AC-110 to AC-115).
+
+### Options Considered
+- A new engine function that returns what-if figures: the engine's public interface grows and needs its own tests and fixture, with no time in this release for that.
+- Re-run the existing `evaluate` on every frame for each variant: always current, but three extra engine calls per frame during drags would break the frame budget.
+- Re-run the existing `evaluate` from the app layer after the input settles, with only the widest road's width or the building type changed.
+
+### User's Chosen Architecture
+The project owner chose the third option. A module in the app layer builds up to three variant inputs from the current engine input: the widest road (the engine's governing road: the largest width, the first such road on a tie) set to 10 m and to 12 m when that is wider than its current width, and the other building type with everything else unchanged. It runs `evaluate` on each once the input has been unchanged for 300 ms, one variant per browser task so typing stays responsive, never inside the per-frame scheduler. Results are cached by the same input fingerprint the scheduler uses (the serialised engine input), so switching design, step or tab, or hovering, does not re-run anything, and a result that arrives for an input that is no longer current is dropped. A pure function in the interface layer turns the current result and the variant results into the line text. Because the lines come from the same `evaluate`, AC-122 holds by construction.
+
+The slider is interface only: it dispatches the same road-width action as the typed box, and the box stays. Exact typed widths keep working as decided in [ADR-0005](#adr-0005-road-input-by-clicking-a-plot-edge-and-typing-its-width), including widths outside the slider's 3 to 30 m range.
+
+### Explicit Trade-offs Accepted
+- The what-if lines lag the main results by up to about 0.6 s (300 ms wait plus up to three engine calls); until they are replaced, the previous lines stay visible but marked as updating.
+- The app repeats the engine's rule for which road governs (largest width, first on a tie). A test on a corner plot whose two roads have equal widths checks that each line's figures equal the engine's result after the user makes that change, so a change in the engine's rule fails a test.
+- Up to three extra engine calls run after each settled change; the existing performance test bounds each one.

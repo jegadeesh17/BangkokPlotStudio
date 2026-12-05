@@ -4,7 +4,7 @@ How the tool is built: stack, modules and their seams, data flow, the rules engi
 
 Status: FROZEN
 
-The first release's architecture was frozen on 2026-12-04. This revision adds the second release, "Live rules and break-proofing", as a change request against it: every change to a frozen contract is additive (a widened type or an optional field) and is recorded in [ADR-0022](DECISIONS.md#adr-0022-office-as-the-second-building-type-provisional-owner-to-confirm) to [ADR-0028](DECISIONS.md#adr-0028-threejs-not-pursued-in-the-second-release). The project owner accepted it on 2026-12-04 and it is frozen again; from here it changes only through a new ADR that supersedes the one it changes. The third release (2026-12-05) is presentation only and changes no frozen contract; see [Changes in the third release](#changes-in-the-third-release). The reasons behind each choice are in [DECISIONS.md](DECISIONS.md); the behaviour it must deliver is in [SPEC.md](SPEC.md).
+The first release's architecture was frozen on 2026-12-04. This revision adds the second release, "Live rules and break-proofing", as a change request against it: every change to a frozen contract is additive (a widened type or an optional field) and is recorded in [ADR-0022](DECISIONS.md#adr-0022-office-as-the-second-building-type-provisional-owner-to-confirm) to [ADR-0028](DECISIONS.md#adr-0028-threejs-not-pursued-in-the-second-release). The project owner accepted it on 2026-12-04 and it is frozen again; from here it changes only through a new ADR that supersedes the one it changes. The third release (2026-12-05) is presentation only and changes no frozen contract; see [Changes in the third release](#changes-in-the-third-release). The fourth release (2026-12-05) adds one optional field to the engine's `Design` result and one to `Scene`, both additive; see [Changes in the fourth release](#changes-in-the-fourth-release). The reasons behind each choice are in [DECISIONS.md](DECISIONS.md); the behaviour it must deliver is in [SPEC.md](SPEC.md).
 
 ## Overview
 
@@ -42,6 +42,27 @@ Presentation only, recorded in [ADR-0029](DECISIONS.md#adr-0029-clicking-a-sugge
 - **Testing:** `summary.ts` and `rule-copy.ts` are pure and tested in Node with the engine fixture (`summary.test.ts`; `rule-copy.test.ts` covers every `RuleId`); `shouldReframe` in `camera.test.ts`; the tile-failure counter with fake timers, like the AC-87 tests; the reducer change in `editor-reducer.test.ts`. The browser check gains the AC-96, AC-95 ("Narrow road"), AC-103 and AC-106 assertions.
 - **Unchanged rules:** panel sections rebuild only when their data changes, so typing in a road-width box keeps focus (AC-97); the page never scrolls past the panel; `src/structure.test.ts` gains no exception.
 
+## Changes in the fourth release
+
+"Making the rules visible", recorded in [ADR-0031](DECISIONS.md#adr-0031-open-space-on-the-map-computed-by-the-rules-engine) and [ADR-0032](DECISIONS.md#adr-0032-what-if-lines-computed-by-re-running-the-rules-engine). Every change to a frozen contract is an added optional field: `Design.openSpaceGround` in the engine and `Scene.openSpace` at the renderer seam. `evaluate`'s existing values, `SceneRenderer`, `PickTarget`, the link format version 1 and the test commands are unchanged. No new dependency.
+
+| Change | Where it lives | AC | ADR |
+|---|---|---|---|
+| Open-space shape per design | `src/rules/checklist.ts` (`buildDesign`: plot minus `floors[0].footprint`, absent with no floors); `Design.openSpaceGround?` in `src/rules/types.ts`, exported by `index.ts`; `permeableGround?` only if AC-128 is built | AC-124 to AC-126, AC-128 | ADR-0031 |
+| Open space on the map | `Scene.openSpace?: MultiPolygon \| null` in `src/render/scene-types.ts`, filled by `buildScene` (`src/app/scene.ts`) from the shown design only when `Scene.design` is drawn; first layer in `src/render/deck-renderer.ts`; colour `OPEN_SPACE` (muted warm stone) in `src/render/colours.ts` | AC-124 to AC-126 | ADR-0031 |
+| Legend entry | `index.html`: `<li><span class="swatch open-space"></span>Open space (ground left uncovered)</li>`; swatch colour in `src/style.css`, equal to `OPEN_SPACE` | AC-127 | none |
+| What-if computation | `src/app/what-if.ts` (new): pure `whatIfVariants(input: EvaluateInput): WhatIfVariant[]` and `createWhatIfRunner({ evaluate, onResult, delayMs = 300 })` with `update(input: EvaluateInput \| null)`; wired in `main.ts` from each frame's engine input | AC-116 to AC-118, AC-122, AC-123 | ADR-0032 |
+| What-if line text | `src/ui/what-if-lines.ts` (new): pure `whatIfLines(current: OkResult, set: WhatIfSet, type: BuildingType): string[]`, reusing `plotFloorAreaLimit` (`summary.ts`) and `floorAreaLimits`/`bindingLimit` (`rule-copy.ts`); rendered under the headline by `src/ui/summary.ts`; `Panel` gains `renderWhatIf(set: WhatIfSet \| null)` | AC-116 to AC-121 | ADR-0032 |
+| Road-width slider | `src/ui/panel.ts` road rows: `<input type="range" min="3" max="30" step="0.5">` with `<datalist>` marks at 10 and 12 m, dispatching the same `setRoadWidthText` as the box; position from the last valid width, clamped to 3 to 30 | AC-110 to AC-115 | ADR-0032 |
+| Dashes for a design with no floors; rule details closed on a new link | `src/ui/summary.ts`; `openLink` in `main.ts` (also run by the `hashchange` handler) closes every Details, as clearing the plot and loading an example already do | AC-107, AC-108 | none |
+
+- **What-if types** (in `src/app/what-if.ts`): `WhatIfVariant = { kind: 'road'; widthM: 10 | 12; input: EvaluateInput } | { kind: 'type'; input: EvaluateInput }`; `WhatIfSet = { key: string; results: { variant: WhatIfVariant; result: EvaluateResult }[] }`, where `key` is `JSON.stringify` of the base input (the scheduler's cache key). The widest road is the engine's governing road: the largest width, the first in `input.roads` on a tie. Road variants are built for each of 10 and 12 m that is wider than it, even when AC-116 will show no line, because AC-117 needs the 10 m result.
+- **Runner behaviour:** `update` with an unchanged key does nothing (design, step, tab or hover changes re-run nothing). A new key starts a 300 ms wait; then each uncached variant runs in its own `setTimeout(0)` task; results are cached in a map of the last 32 keys; before each run and before `onResult` the key is compared with the latest, and a stale result is dropped. An engine error in a variant omits that variant's line and never becomes `frame.error`. `update(null)` (no ok result) clears the lines at once. Until a new set arrives the summary keeps the previous lines with `aria-busy="true"` and a dimmed style, so the panel does not jump while typing.
+- **Focus:** `renderWhatIf` replaces only the what-if list element; road rows are not rebuilt, so typing keeps focus (AC-97, AC-112).
+- **Open-space layer:** a flat, non-extruded `SolidPolygonLayer` at ground level, drawn first, `depthWriteEnabled: false`, default depth test so nearby map buildings still hide it; not pickable. If the browser check shows it flickering against the map ground, lift it by 0.05 m.
+- **Structural rule added:** only files under `src/rules/` import `clipper2-ts`, so polygon operations cannot move into the app or render layers (ADR-0031).
+- **Testing:** engine test for the AC-125 invariant (area of `openSpaceGround` equals `openSpaceM2` within 1 m² on the examples and the AC-83 to AC-85 plots, absent with no floors); `scene.test.ts` for `openSpace` presence; `what-if.test.ts` (variants; runner with fake timers: wait, cache, stale drop, error); `what-if-lines.test.ts` against the real engine for P1 office on 8 m, "Narrow road", "Regular plot" and "Corner plot" (AC-116 to AC-121) and AC-122 by applying each line's change; `summary.test.ts` for AC-107; the AC-109 sweep against the real engine. The browser check gains the slider (AC-111, AC-115), a what-if line on P1, the open-space pixels and legend entry (AC-124, AC-127) and AC-108 via a `hashchange`.
+
 ## Technology stack
 
 | Concern | Choice | Version |
@@ -69,7 +90,7 @@ No UI framework: the panel is plain DOM code. Turf.js is not used (ADR-0018). th
 
 `check:browser` runs `node scripts/browser-check.mjs`. Vitest has no markers, so the `.slow.test.ts` suffix is the `slow` marker: it covers tests that run a Vite build, start a server, time the engine, or fuzz. The fast suite must stay under about 15 seconds.
 
-The type checker is the static check; there is no ESLint (see [Deliberately simple or left out](#deliberately-simple-or-left-out)). Conventions that matter are enforced by a structural test (`src/structure.test.ts`): files under `src/rules/` import nothing from `maplibre-gl`, `@deck.gl/*` or `src/render`, `src/editor`, `src/ui`, and reference no `window` or `document`; code outside `src/rules/` imports the engine only through `src/rules/index.ts`. The second release adds no exception to these rules, and one new rule: no file under `src/` is named `prototype-*` or contains a `// prototype:` comment, so the stand-in code cannot outlive the features that replace it.
+The type checker is the static check; there is no ESLint (see [Deliberately simple or left out](#deliberately-simple-or-left-out)). Conventions that matter are enforced by a structural test (`src/structure.test.ts`): files under `src/rules/` import nothing from `maplibre-gl`, `@deck.gl/*` or `src/render`, `src/editor`, `src/ui`, and reference no `window` or `document`; code outside `src/rules/` imports the engine only through `src/rules/index.ts`. The second release adds no exception to these rules, and one new rule: no file under `src/` is named `prototype-*` or contains a `// prototype:` comment, so the stand-in code cannot outlive the features that replace it. The fourth release adds one more: only files under `src/rules/` import `clipper2-ts`.
 
 **Windows: run Vitest from an uppercase drive letter.** Start the commands from `C:\...` (PowerShell) or `/c/...` (Git Bash). If the working directory is spelled with a lowercase `c:\` (as some editors open terminals), every test file fails with an error mentioning "reading 'config'". `cd` to the uppercase path and run again.
 
@@ -99,6 +120,9 @@ flowchart LR
   rules -->|EvaluateResult| sched
   sched -->|Scene| renderer[render: SceneRenderer]
   sched -->|EvaluateResult| panel
+  sched -->|engine input, after 300 ms quiet| whatif[app: what-if runner]
+  whatif -->|variant inputs| rules
+  whatif -->|WhatIfSet| panel
   renderer -->|deck.gl layers| basemap[basemap: MapLibre + OpenFreeMap]
   editor -->|pick x,y| renderer
   editor -->|unproject, pointer events| basemap
@@ -108,8 +132,8 @@ flowchart LR
 - **render**: `SceneRenderer` turns a `Scene` into pixels and answers "what is under this pixel". Hides deck.gl, layer order, colours, opacity, wireframes, picking radius.
 - **basemap**: creates the MapLibre map, keeps the worker-URL fix, restyles the style's `building-3d` layer, fades it when a plot exists, hides the buildings that touch the plot (`setPlotMask`), reports load status (tile failures after the first load are not fatal), and returns road lines and building outlines from loaded tiles (`roadLines`, `buildingOutlines`). Hides style, source and layer ids.
 - **editor**: a pure reducer (`editorReducer(state, event)`) plus a thin binding to map pointer events. Hides click-vs-drag, closing the ring, drag-pan toggling, the 50-vertex cap, and how a suggested road becomes a chosen one.
-- **app**: the store, the frame scheduler, `toEvaluateInput(state)`, `buildScene(state, result)`, camera framing (`camera.ts`), the road-suggestion watcher, the share-link codec and binding, and the example plots. Composition happens in `main.ts`.
-- **ui**: the panel (building-type control, examples, results summary, rules table with plain-language copy, stepper and captions, checklists, floor tables, messages, road rows, design toggle, copy link), legend, map status (including the tile-failure notice) and number formatting (including Thai land units). The summary (`summary.ts`) and rule copy (`rule-copy.ts`) are pure builders over the engine result.
+- **app**: the store, the frame scheduler, `toEvaluateInput(state)`, `buildScene(state, result)`, camera framing (`camera.ts`), the road-suggestion watcher, the share-link codec and binding, the example plots, and the what-if runner (`what-if.ts`), which re-runs `evaluate` on settled input with one change. Composition happens in `main.ts`.
+- **ui**: the panel (building-type control, examples, results summary, rules table with plain-language copy, stepper and captions, checklists, floor tables, messages, road rows with width box and slider, design toggle, copy link), legend, map status (including the tile-failure notice) and number formatting (including Thai land units). The summary (`summary.ts`), rule copy (`rule-copy.ts`) and what-if line text (`what-if-lines.ts`) are pure builders over engine results.
 
 ## Seams
 
@@ -122,10 +146,10 @@ flowchart LR
 | app to page address | `AddressBar { read(): string; replace(hash: string): void }` | `location.hash` and `history.replaceState` (in `main.ts`) | an in-memory string in the test |
 | rules to polygon library (internal) | `PolygonOps` | `src/rules/geo/clipper2-ops.ts` | none needed: the engine is tested end to end in Node |
 
-The renderer seam is what would let three.js replace deck.gl later: only `deck-renderer.ts` imports deck.gl. The second release does not change `Scene`, `PickTarget` or `SceneRenderer`.
+The renderer seam is what would let three.js replace deck.gl later: only `deck-renderer.ts` imports deck.gl. `PickTarget` and `SceneRenderer` are unchanged since the first release; the fourth release adds the optional `Scene.openSpace` ([ADR-0031](DECISIONS.md#adr-0031-open-space-on-the-map-computed-by-the-rules-engine)), which the recording renderer simply stores.
 
 ```ts
-// src/render/scene-types.ts (buildScene lives in src/app/scene.ts) — unchanged
+// src/render/scene-types.ts (buildScene lives in src/app/scene.ts)
 export interface Scene {
   zone: Ring;                                    // ย.10-7 outline
   plot: { ring: Ring; closed: boolean; valid: boolean } | null;
@@ -135,6 +159,7 @@ export interface Scene {
   setbackOutline: MultiPolygon | null;           // ground outline of the shown regime's envelope (or selected stage)
   envelope: EnvelopeBlock[];                     // shown regime only (or selected stage), translucent
   design: { floors: Floor[]; pass: boolean } | null;  // shown design only, solid; null before the last step
+  openSpace?: MultiPolygon | null;               // added: shown design's openSpaceGround, only when design is drawn
 }
 export type PickTarget = { kind: 'vertex'; index: number } | { kind: 'edge'; index: number };
 export interface SceneRenderer {
@@ -154,6 +179,7 @@ export interface SceneRenderer {
 6. `buildScene(state, result)` picks the shown regime (A or B) and the selected stage and builds the `Scene`; `renderer.render(scene)` and `panel.render(frame)` run in the same frame.
 7. The share-link binding writes the page address for a closed plot (at most every 300 ms while state changes, and at once before "Copy link") and removes the fragment when the plot is cleared.
 8. At start-up, before the first frame, `main.ts` decodes the address. A valid link dispatches `loadPlot` and frames the camera; a damaged one dispatches `showNotice` with the fallback message and clears the fragment.
+9. After each frame, `main.ts` passes the frame's engine input (or `null` when the result is not ok) to the what-if runner. Outside the frame, once the input has been unchanged for 300 ms, the runner evaluates the uncached variants one task at a time and hands the `WhatIfSet` to `panel.renderWhatIf`, which drops it if its key is no longer current ([Changes in the fourth release](#changes-in-the-fourth-release)).
 
 ## Rules engine interface
 
@@ -216,6 +242,9 @@ export interface Design {
   footprintAreaM2: number; heightM: number; openSpaceM2: number; permeableM2: number;
   checklist: CheckLine[]; pass: boolean; notes: string[];   // e.g. "road width capped floor area at 30,000 m²"
   tooSmallForMinFloor?: boolean;   // buildable after setbacks, but no floor of at least 400 m² fits
+  openSpaceGround?: MultiPolygon;  // added (ADR-0031): plot minus floors[0].footprint; absent with no floors;
+                                   // its area equals openSpaceM2 within 1 m²
+  permeableGround?: MultiPolygon;  // reserved (ADR-0031), only if AC-128 is built: inside openSpaceGround, area permeableM2
 }
 export interface CheckLine {
   ruleId: RuleId | 'buildable-area' | 'setbacks';
@@ -230,7 +259,7 @@ export function evaluate(input: EvaluateInput): EvaluateResult;
 export function parseRoadWidth(text: string): { ok: true; widthM: number } | { ok: false; message: string };
 ```
 
-`evaluate` never throws on user input; every bad input becomes an `Issue`. A thrown error is a bug. `index.ts` additionally exports the types `BuildingType`, `EnvelopeStage` and `EnvelopeStageId`. `evaluate` always fills `stages`; the field is optional so the fixture and any caller that ignores it keep compiling.
+`evaluate` never throws on user input; every bad input becomes an `Issue`. A thrown error is a bug. `index.ts` additionally exports the types `BuildingType`, `EnvelopeStage` and `EnvelopeStageId`. `evaluate` always fills `stages`; the field is optional so the fixture and any caller that ignores it keep compiling. The same holds for `openSpaceGround`: `evaluate` fills it for every design with floors, and the fixture leaves it out.
 
 ## Building types
 
@@ -306,6 +335,7 @@ Both designs stack 3 m floors (S7) on one plate: the regime's ground step, shrun
 
 | Layer | deck.gl type | Depth settings | Look |
 |---|---|---|---|
+| Open space | `SolidPolygonLayer`, flat at ground level, not pickable; only when `Scene.openSpace` is set | `depthWriteEnabled: false`, drawn first | muted warm stone (`OPEN_SPACE`); legend "Open space (ground left uncovered)" (AC-124, AC-127) |
 | Zone outline | two `PathLayer`s (halo, then line) | `depthCompare: 'always'` | 3 px line on a 7 px light halo, faded once the plot is closed; legend says "Zone ย.10-7 (approx.)" (AC-02) |
 | Setback outline | `PathLayer` on the ground | default | solid orange line |
 | Design floors | `SolidPolygonLayer`, extruded, wireframe, one polygon per floor | default | teal when passing, red when failing |
@@ -462,6 +492,7 @@ The fault switch for AC-88 is one of two new test-only hooks in the app (the oth
 - Budget per call: 2 insets, about 8 erosions for A (up to 6 more plate searches when the [Design A fill rule](#design-generation) runs, usually 1), about 14 for B, one area-only clip per floor inside searches, plus per call one building-line difference and about four more longitude/latitude conversions for the stages; final floor and step geometry built once with Clipper2.
 - Drags call `evaluate` at most once per animation frame on the newest state, so a slow frame drops intermediate positions instead of queueing them. Changing the step or the shown design does not recompute.
 - **Performance test** (`src/rules/perf.slow.test.ts`): for each input it warms up 5 runs, times 20, and asserts the **median under 100 ms** (AC-38, unchanged) and the **90th percentile (18th of 20 sorted) under 250 ms**. The inputs are the 50-vertex star plot plus the AC-83, AC-84 and AC-85 plots, each for both building types (AC-92). The 90th-percentile bound replaces the earlier worst-of-20 bound, which once failed at 298 ms while other test files ran in parallel and passed when the file ran alone: a single descheduled run can exceed any worst-case bound, while it takes three slow runs out of twenty to move the 90th percentile. We rejected running the file alone in a second Vitest command (steadier timing, but a second command to keep in step) and dropping the outlier bound (it would no longer catch a slow path that some runs hit).
+- **What-if calls** (AC-123): up to three more `evaluate` calls per settled input change, run outside the frame scheduler after a 300 ms wait and one per task, so drags and typing keep the bounds above; worst case about 300 ms plus three calls under 100 ms each, inside the 1 s limit. Each is an ordinary `evaluate` call, so the performance test's median bound covers it; its inputs gain the 50-vertex star plot with its road at 10 m and 12 m.
 - If the budget is missed, the next steps are, in order: fewer search iterations, then moving `evaluate` into a Web Worker (its input and output are plain data, so it can move unchanged).
 
 ## Test strategy
