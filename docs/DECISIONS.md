@@ -426,7 +426,7 @@ Before creating the overlay, the renderer calls `ensureTransformShim(map)`, whic
 - Rejected: replacing deck.gl with three.js now. That stays an option for a later release, behind the existing rendering seam.
 
 ### Consequences
-The shim relies on a property deck.gl reads internally, so it can break silently on an upgrade of either library. Both versions are pinned exactly, and the browser check fails on any console or page error, which catches this crash. If an upgrade breaks it, the fallback is the renderer's `interleaved: false` option, at the cost of occlusion.
+The shim relies on a property deck.gl reads internally, so it can break silently on an upgrade of either library. Both versions are pinned exactly, and the browser check fails on any console or page error, which catches this crash. If an upgrade breaks it, the fallback is to create the overlay with `interleaved: false` in `src/render/deck-renderer.ts`, at the cost of occlusion.
 
 ## ADR-0021: Minimum floor plate of 400 m² for the tower
 

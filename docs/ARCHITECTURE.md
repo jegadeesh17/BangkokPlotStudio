@@ -330,7 +330,7 @@ Both designs stack 3 m floors (S7) on one plate: the regime's ground step, shrun
 
 ## Rendering
 
-`deck-renderer.ts` owns one `MapboxOverlay({ interleaved: true })`, so our geometry is depth-tested against the map's 3D buildings. MapLibre 6 no longer exposes `map.transform`, which deck.gl 9.4.2 reads while drawing interleaved, so the renderer calls `ensureTransformShim(map)` before creating the overlay ([ADR-0020](DECISIONS.md#adr-0020-deckgl-interleaved-on-maplibre-6-through-a-compatibility-shim)). The constructor option `interleaved: false` is the fallback if a later upgrade breaks this. Layers, in draw order:
+`deck-renderer.ts` owns one `MapboxOverlay({ interleaved: true })`, so our geometry is depth-tested against the map's 3D buildings. MapLibre 6 no longer exposes `map.transform`, which deck.gl 9.4.2 reads while drawing interleaved, so the renderer calls `ensureTransformShim(map)` before creating the overlay ([ADR-0020](DECISIONS.md#adr-0020-deckgl-interleaved-on-maplibre-6-through-a-compatibility-shim)). If a later upgrade breaks this, the fallback is to create the overlay with `interleaved: false` in `src/render/deck-renderer.ts`. Layers, in draw order:
 
 | Layer | deck.gl type | Depth settings | Look |
 |---|---|---|---|
@@ -548,7 +548,6 @@ No environment variables and no `.env.example`. Map style URL, start camera and 
 | `playwright-core` (dev dependency) | 1.65.2 | `npx playwright-core --version` |
 | Google Chrome (used by the browser check) | current stable | `chrome://version` in Chrome; no Playwright browser download is needed |
 | Impeccable (optional, design review) | any | not needed to build or test |
-
 
 **Accounts and credentials**
 
