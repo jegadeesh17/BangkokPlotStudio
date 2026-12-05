@@ -12,7 +12,7 @@ import { RecordingRenderer } from '../render/recording-renderer';
 import type { Scene } from '../render/scene-types';
 import { OPEN_SPACE } from '../render/colours';
 import { summaryModel } from '../ui/summary';
-import { whatIfLines } from '../ui/what-if-lines';
+import { linesAfterResultChange, whatIfLines } from '../ui/what-if-lines';
 import { createWhatIfRunner, whatIfVariants } from './what-if';
 import type { WhatIfSet } from './what-if';
 import { findExample } from './examples';
@@ -38,6 +38,8 @@ interface App {
   readonly scene: Scene;
   /** The what-if lines the panel shows: the last delivered set, read against the latest result. */
   readonly lines: string[];
+  /** Whether the lines shown belong to an earlier input (the panel dims them and marks the list aria-busy). */
+  readonly pending: boolean;
   /** The input key of the last delivered what-if set. */
   readonly deliveredKey: string | null;
   /** The fragment the share link writes for the current plot. */
@@ -52,6 +54,9 @@ function mountApp(): App {
   const queued: { id: number; run: () => void }[] = [];
   let nextId = 1;
   let shownLines: string[] = [];
+  let shownPending = false;
+  let roadEdges: number[] = [];
+  let lastResult: EvaluateResult | null | undefined;
   let deliveredKey: string | null = null;
   let latestOk: { result: Ok; buildingType: BuildingType } | null = null;
 
@@ -59,7 +64,10 @@ function mountApp(): App {
     evaluate,
     onResult: (set: WhatIfSet | null) => {
       deliveredKey = set?.key ?? null;
-      shownLines = set === null || latestOk === null ? [] : whatIfLines(latestOk.result, set, latestOk.buildingType);
+      // The panel names a road by its place in its list of roads.
+      const title = (edgeIndex: number): string | undefined => (roadEdges.includes(edgeIndex) ? `Road ${roadEdges.indexOf(edgeIndex) + 1}` : undefined);
+      shownLines = set === null || latestOk === null ? [] : whatIfLines(latestOk.result, set, latestOk.buildingType, title);
+      shownPending = false;
     },
   });
   const scheduler = createScheduler({
@@ -68,7 +76,14 @@ function mountApp(): App {
     onFrame: (frame) => {
       frames.push(frame);
       renderer.render(buildScene(frame.state, frame.result));
+      const earlierType = latestOk?.buildingType ?? null;
       latestOk = frame.result?.status === 'ok' ? { result: frame.result, buildingType: frame.state.buildingType } : null;
+      roadEdges = frame.state.editor.roads.map((road) => road.edgeIndex);
+      // What the panel does when a new result arrives: keep the earlier lines dimmed, or clear them after a building-type change.
+      if (frame.result !== lastResult) {
+        lastResult = frame.result;
+        ({ lines: shownLines, pending: shownPending } = latestOk === null ? { lines: [], pending: false } : linesAfterResultChange(shownLines, earlierType, latestOk.buildingType));
+      }
       whatIf.update(frame.result?.status === 'ok' ? toEvaluateInput(frame.state) : null);
     },
     requestFrame: (run) => {
@@ -110,6 +125,9 @@ function mountApp(): App {
     get lines() {
       return shownLines;
     },
+    get pending() {
+      return shownPending;
+    },
     get deliveredKey() {
       return deliveredKey;
     },
@@ -146,13 +164,13 @@ function centreOf(ring: Ring): LngLat {
 }
 
 /** A direct computation of what the what-if lines must say for an input: the same variants through the real engine. */
-function linesDirectly(input: EvaluateInput): string[] {
+function linesDirectly(input: EvaluateInput, roadEdges: readonly number[] = []): string[] {
   const current = expectOk(evaluate(input));
   const set: WhatIfSet = {
     key: JSON.stringify(input),
     results: whatIfVariants(input).map((variant) => ({ variant, result: evaluate(variant.input) })),
   };
-  return whatIfLines(current, set, input.buildingType);
+  return whatIfLines(current, set, input.buildingType, (edgeIndex) => (roadEdges.includes(edgeIndex) ? `Road ${roadEdges.indexOf(edgeIndex) + 1}` : undefined));
 }
 
 const P1 = rectangle(40, 50);
@@ -271,6 +289,73 @@ describe('the Corner plot and the type line together (AC-107, AC-119, AC-121)', 
     expect(typeLines).toHaveLength(1);
     expect(typeLines[0]).toMatch(/^As a condominium: /);
     expect(app.lines).toEqual(linesDirectly(toEvaluateInput(app.latest.state)!));
+  });
+});
+
+describe('what-if lines while the input changes (AC-123)', () => {
+  // AC-123: a building-type change clears the earlier lines at once; they are never shown for the type the user has just left.
+  it('AC-123 switching the building type clears the lines at once and the new set arrives within a second', () => {
+    const app = mountApp();
+    app.act(...drawPlot(P1), { type: 'toggleRoadEdge', index: 0 }, { type: 'setRoadWidthText', edgeIndex: 0, text: '8' }, { type: 'setBuildingType', buildingType: 'office' });
+    app.settle();
+    expect(app.lines.map(plain).some((line) => line.startsWith('As a condominium'))).toBe(true);
+
+    app.act({ type: 'setBuildingType', buildingType: 'condominium' });
+    expect(app.lines).toEqual([]);
+    expect(app.pending).toBe(false);
+
+    app.settle();
+    expect(app.lines.map(plain).some((line) => line.startsWith('As an office'))).toBe(true);
+    expect(app.lines.map(plain).some((line) => line.startsWith('As a condominium'))).toBe(false);
+    expect(app.pending).toBe(false);
+    expect(app.lines).toEqual(linesDirectly(toEvaluateInput(app.latest.state)!));
+  });
+
+  // AC-123: while a width is typed or dragged the earlier lines stay, marked as updating, and are replaced by the new set.
+  it('AC-123 changing the road width keeps the earlier lines marked as updating until the new set arrives', () => {
+    const app = mountApp();
+    app.act(...drawPlot(P1), { type: 'toggleRoadEdge', index: 0 }, { type: 'setRoadWidthText', edgeIndex: 0, text: '8' }, { type: 'setBuildingType', buildingType: 'office' });
+    app.settle();
+    const earlier = app.lines;
+    expect(earlier.length).toBeGreaterThan(0);
+    expect(app.pending).toBe(false);
+
+    app.act({ type: 'setRoadWidthText', edgeIndex: 0, text: '10.5' });
+    expect(app.lines).toEqual(earlier);
+    expect(app.pending).toBe(true);
+
+    app.settle();
+    expect(app.pending).toBe(false);
+    expect(app.lines).toEqual(linesDirectly(toEvaluateInput(app.latest.state)!));
+    expect(app.lines).not.toEqual(earlier);
+  });
+
+  // AC-123, invalid input: a type change after a width change that has not settled still clears everything.
+  it('AC-123 switching the building type while the lines are still updating clears them', () => {
+    const app = mountApp();
+    app.act(...drawPlot(P1), { type: 'toggleRoadEdge', index: 0 }, { type: 'setRoadWidthText', edgeIndex: 0, text: '8' }, { type: 'setBuildingType', buildingType: 'office' });
+    app.settle();
+    app.act({ type: 'setRoadWidthText', edgeIndex: 0, text: '9' });
+    expect(app.pending).toBe(true);
+    app.act({ type: 'setBuildingType', buildingType: 'condominium' });
+    expect(app.lines).toEqual([]);
+    expect(app.pending).toBe(false);
+  });
+});
+
+describe('what-if lines name the road on a plot with two roads (AC-116, AC-117)', () => {
+  it('AC-116 the 12 m line starts with the title of the wider road, whichever of the two it is', () => {
+    const app = mountApp();
+    app.act(...drawPlot(P1), { type: 'toggleRoadEdge', index: 0 }, { type: 'toggleRoadEdge', index: 1 }, { type: 'setBuildingType', buildingType: 'office' });
+    app.act({ type: 'setRoadWidthText', edgeIndex: 0, text: '6' }, { type: 'setRoadWidthText', edgeIndex: 1, text: '8' });
+    app.settle();
+    expect(app.lines.map(plain)).toContain('Road 2 at 12 m: up to 16,000 m² (now 5,000 m²).');
+    expect(app.lines).toEqual(linesDirectly(toEvaluateInput(app.latest.state)!, [0, 1]));
+
+    app.act({ type: 'setRoadWidthText', edgeIndex: 0, text: '8' }, { type: 'setRoadWidthText', edgeIndex: 1, text: '6' });
+    app.settle();
+    expect(app.lines.map(plain)).toContain('Road 1 at 12 m: up to 16,000 m² (now 5,000 m²).');
+    expect(app.lines.some((line) => line.startsWith('On a '))).toBe(false);
   });
 });
 

@@ -14,7 +14,7 @@ import { floorAreaLimits, openSpaceNeeds, ruleCopy } from './rule-copy';
 import { STAGE_IDS, STAGE_LABELS, stageCaption } from './stepper';
 import { buildSummary, fillWhatIf } from './summary';
 import { designLabel, designVerdict, tooSmallMessage } from './verdict';
-import { whatIfLines } from './what-if-lines';
+import { linesAfterResultChange, whatIfLines } from './what-if-lines';
 
 export interface Panel {
   render(frame: Frame): void;
@@ -200,7 +200,7 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
   let lastResult: EvaluateResult | null | undefined;
   let lastShown: Regime | undefined;
   let designsView: DesignsView | null = null;
-  // The what-if lines on screen. After the result changes they stay, marked as pending, until lines for the new result arrive.
+  // The what-if lines on screen. After a plot or road-width change they stay, marked as pending, until lines for the new result arrive; after a building-type change they are cleared.
   let whatIf: { lines: string[]; pending: boolean } = { lines: [], pending: false };
   let shownOk: { result: Extract<EvaluateResult, { status: 'ok' }>; buildingType: BuildingType } | null = null;
 
@@ -323,6 +323,11 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
     });
   }
 
+  // The title the road row for a plot edge shows ("Road 1"), so a what-if line names the road the way the list does.
+  function roadTitle(edgeIndex: number): string | undefined {
+    return rows.get(edgeIndex)?.title.textContent ?? undefined;
+  }
+
   function renderResults(state: AppState, result: EvaluateResult | null): void {
     if (result === lastResult) {
       // Only the chosen design changed: switch tabs and cards in place, which keeps focus and any open floor table.
@@ -335,9 +340,10 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
     lastResult = result;
     lastShown = state.shown;
     designsView = null;
+    const earlierType = shownOk?.buildingType ?? null;
     shownOk = result?.status === 'ok' ? { result, buildingType: state.buildingType } : null;
-    // Lines for an earlier result stay (dimmed) while the new ones are worked out; with no ok result there is nothing to compare.
-    whatIf = shownOk === null ? { lines: [], pending: false } : { lines: whatIf.lines, pending: whatIf.lines.length > 0 };
+    // With no ok result there is nothing to compare; otherwise the earlier lines stay dimmed or are cleared (see linesAfterResultChange).
+    whatIf = shownOk === null ? { lines: [], pending: false } : linesAfterResultChange(whatIf.lines, earlierType, state.buildingType);
     if (!result || result.status === 'invalid') {
       resultsEl.replaceChildren();
       return;
@@ -382,7 +388,7 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
       for (const details of root.querySelectorAll<HTMLDetailsElement>('details.rule-details[open]')) details.open = false;
     },
     renderWhatIf(set) {
-      whatIf = { lines: set === null || shownOk === null ? [] : whatIfLines(shownOk.result, set, shownOk.buildingType), pending: false };
+      whatIf = { lines: set === null || shownOk === null ? [] : whatIfLines(shownOk.result, set, shownOk.buildingType, roadTitle), pending: false };
       const list = resultsEl.querySelector<HTMLElement>('.what-if');
       if (list) fillWhatIf(list, whatIf.lines, whatIf.pending);
     },

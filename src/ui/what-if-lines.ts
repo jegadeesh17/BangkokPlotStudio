@@ -34,8 +34,11 @@ function signedArea(after: number, before: number): string {
   return `${difference < 0 ? MINUS : '+'}${formatArea(Math.abs(difference))}`;
 }
 
-/** The lines about a wider road, the 10 m line before the 12 m line, at most one per width. */
-function roadLines(current: OkResult, set: WhatIfSet, type: BuildingType): string[] {
+/** The title the panel shows for the road row on a plot edge, for example "Road 1"; undefined when it shows none. */
+export type RoadTitle = (edgeIndex: number) => string | undefined;
+
+/** The lines about a wider road, the 10 m line before the 12 m line, at most one per width. With more than one road, each line starts with the widest road's title. */
+function roadLines(current: OkResult, set: WhatIfSet, type: BuildingType, roadTitle: RoadTitle): string[] {
   const now = plotFloorAreaLimit(current, type).m2;
   const lines: string[] = [];
   // Each width is compared with the next narrower one considered, so a 12 m line appears only when 12 m allows more than 10 m did.
@@ -43,15 +46,17 @@ function roadLines(current: OkResult, set: WhatIfSet, type: BuildingType): strin
   for (const widthM of [10, 12] as const) {
     const found = set.results.find((entry) => entry.variant.kind === 'road' && entry.variant.widthM === widthM);
     const wider = found?.result;
-    if (!wider || !isOk(wider)) continue;
+    if (!found || found.variant.kind !== 'road' || !wider || !isOk(wider)) continue;
     const allowed = plotFloorAreaLimit(wider, type).m2;
+    const { edgeIndex, roadCount } = found.variant;
     const road = formatMetres(widthM);
+    const where = roadCount > 1 ? `${roadTitle(edgeIndex) ?? `Plot edge ${edgeIndex + 1}`} at ${road}` : `On a ${road} road`;
     if (allowed !== null && now !== null && narrower !== null && Math.round(allowed) > Math.round(narrower)) {
-      lines.push(`On a ${road} road: up to ${formatArea(allowed)} (now ${formatArea(now)}).`);
+      lines.push(`${where}: up to ${formatArea(allowed)} (now ${formatArea(now)}).`);
     } else if (widthM === 10) {
       // No floor-area gain at 10 m: say so when the road is what stops a design from being built.
       const design = REGIMES.find((regime) => !passes(current, regime, type) && passes(wider, regime, type));
-      if (design) lines.push(`On a ${road} road: Design ${design} would pass, with ${formatArea(totalFloorArea(wider, design))}.`);
+      if (design) lines.push(`${where}: Design ${design} would pass, with ${formatArea(totalFloorArea(wider, design))}.`);
     }
     if (allowed !== null) narrower = allowed;
   }
@@ -85,15 +90,15 @@ function capPhrase(other: OkResult, regime: Regime, otherType: BuildingType): st
   return /\((.+)\)$/.exec(stageCaption(stage, regime, otherType, floorAreaLimits(other.rules)))?.[1] ?? null;
 }
 
-/** Why a design gets about the same floor area under both types (AC-121): the cap, else the setbacks, else the open ground left. */
-function samenessReason(current: OkResult, other: OkResult, regime: Regime, otherType: BuildingType, type: BuildingType): string {
+/** Why a design gets about the same floor area under both types (AC-121): the cap, else the setbacks, else the open ground left; null when none of them can be worked out. */
+function samenessReason(current: OkResult, other: OkResult, regime: Regime, otherType: BuildingType, type: BuildingType): string | null {
   const phrase = capPhrase(other, regime, otherType);
   if (phrase !== null) return phrase;
   const office = type === 'office' ? current : other;
   const { design, envelope } = office.regimes[regime];
   const plotAreaM2 = envelope.stages?.find((s) => s.id === 'plot')?.groundAreaM2;
   const ground = design.floors[0]?.areaM2;
-  if (plotAreaM2 === undefined || plotAreaM2 <= 0 || ground === undefined) return `Design ${regime} gets the same floors under both types`;
+  if (plotAreaM2 === undefined || plotAreaM2 <= 0 || ground === undefined) return null;
   const open = Math.round((1 - ground / plotAreaM2) * 100);
   const inset = envelope.stages?.find((s) => s.id === 'setbacks')?.groundAreaM2;
   const setbackM = design.checklist.find((line) => line.ruleId === 'setbacks')?.required.value;
@@ -129,17 +134,32 @@ function typeLine(current: OkResult, set: WhatIfSet, type: BuildingType): string
     const otherShare = openSpaceShare(other);
     const nowShare = openSpaceShare(current);
     const share = otherShare !== null && nowShare !== null ? `the open-space minimum is ${otherShare}% of the plot instead of ${nowShare}%` : 'the open-space minimum differs between the two types';
-    return `${as}: Design ${regime} up to ${formatArea(totalFloorArea(other, regime))} (${signedArea(totalFloorArea(other, regime), totalFloorArea(current, regime))}): ${share}.`;
+    const design = other.regimes[regime].design.floors.length === 0 ? `Design ${regime}: no floors` : `Design ${regime} up to ${formatArea(totalFloorArea(other, regime))}`;
+    return `${as}: ${design} (${signedArea(totalFloorArea(other, regime), totalFloorArea(current, regime))}): ${share}.`;
   }
   const why = samenessReason(current, other, regime, otherType, type);
-  return `${as}: ${difference > 0 ? 'nearly the same' : 'the same'} here, because ${why}.`;
+  return `${as}: ${difference > 0 ? 'nearly the same' : 'the same'} here${why === null ? '' : `, because ${why}`}.`;
 }
 
 /**
  * The lines to show under the headline, in order: the wider-road lines (10 m first), then the other building type.
  * `current` is the result for the input the set was made from; a set for another input must not be passed.
  */
-export function whatIfLines(current: OkResult, set: WhatIfSet, type: BuildingType): string[] {
+export function whatIfLines(current: OkResult, set: WhatIfSet, type: BuildingType, roadTitle: RoadTitle = () => undefined): string[] {
   const other = typeLine(current, set, type);
-  return [...roadLines(current, set, type), ...(other === null ? [] : [other])];
+  return [...roadLines(current, set, type, roadTitle), ...(other === null ? [] : [other])];
+}
+
+/**
+ * What the what-if list shows right after the result changes, until lines for the new input arrive (AC-123). After a change to
+ * the plot or a road width the earlier lines stay, marked as pending so they can be dimmed; after a change of building type they
+ * are cleared at once, because the type line would describe the type the user has just left.
+ */
+export function linesAfterResultChange(
+  earlierLines: readonly string[],
+  earlierType: BuildingType | null,
+  type: BuildingType,
+): { lines: string[]; pending: boolean } {
+  if (earlierType !== type || earlierLines.length === 0) return { lines: [], pending: false };
+  return { lines: [...earlierLines], pending: true };
 }

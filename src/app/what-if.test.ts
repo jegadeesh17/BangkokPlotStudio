@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EvaluateInput, EvaluateResult } from '../rules';
+import { createPlane } from '../rules/geo/local-plane';
 import { FIXTURE_INPUT, FIXTURE_RESULT } from '../rules/fixture';
 import { createWhatIfRunner, whatIfVariants } from './what-if';
 import type { WhatIfSet } from './what-if';
@@ -44,6 +45,34 @@ describe('whatIfVariants (AC-116, AC-117, AC-118, AC-122)', () => {
   it('AC-122 takes the first road of equal widths as the widest one, as the engine does', () => {
     const road = whatIfVariants(input([8, 8])).filter((v) => v.kind === 'road');
     expect(road[0]!.input.roads).toEqual([{ edgeIndex: 0, widthM: 10 }, { edgeIndex: 1, widthM: 8 }]);
+  });
+
+  it('AC-116 widens only a road the engine accepts: not a repeated edge, a width over 100 m or an edge too short to be a frontage', () => {
+    const roadsOf = (roads: EvaluateInput['roads'], withPlot: EvaluateInput['plot'] = plot) =>
+      whatIfVariants({ plot: withPlot, roads, buildingType: 'condominium' }).filter((v) => v.kind === 'road');
+    // The engine keeps the first listing of an edge, so the later, wider listing never governs.
+    const repeated = roadsOf([{ edgeIndex: 0, widthM: 8 }, { edgeIndex: 0, widthM: 15 }]);
+    expect(repeated.map((v) => v.widthM)).toEqual([10, 12]);
+    expect(repeated[0]!.input.roads[0]).toEqual({ edgeIndex: 0, widthM: 10 });
+    // A width the engine refuses is ignored, not treated as the widest road.
+    const tooWide = roadsOf([{ edgeIndex: 0, widthM: 8 }, { edgeIndex: 1, widthM: 120 }]);
+    expect(tooWide.map((v) => (v.kind === 'road' ? v.edgeIndex : -1))).toEqual([0, 0]);
+    expect(tooWide[0]!.input.roads).toEqual([{ edgeIndex: 0, widthM: 10 }, { edgeIndex: 1, widthM: 120 }]);
+    // An edge that is not on the plot, or a width of 0 m, is ignored as well.
+    expect(roadsOf([{ edgeIndex: 9, widthM: 15 }, { edgeIndex: 1, widthM: 0 }, { edgeIndex: 0, widthM: 8 }]).map((v) => (v.kind === 'road' ? v.edgeIndex : -1))).toEqual([0, 0]);
+    // Edge 1 of this plot runs between two corners 1 mm apart, which the engine merges, so it cannot be a road.
+    const plane = createPlane([100.5635, 13.7295]);
+    const corners = [{ x: 0, y: 0 }, { x: 40, y: 0 }, { x: 40.001, y: 0 }, { x: 40, y: 50 }, { x: 0, y: 50 }].map((p) => plane.toLngLat(p));
+    const short = roadsOf([{ edgeIndex: 0, widthM: 8 }, { edgeIndex: 1, widthM: 20 }], corners);
+    expect(short.map((v) => (v.kind === 'road' ? v.edgeIndex : -1))).toEqual([0, 0]);
+    expect(short.map((v) => (v.kind === 'road' ? v.roadCount : -1))).toEqual([1, 1]);
+  });
+
+  it('AC-116 AC-117 records which road changed and how many roads the engine accepts, for naming the road in the line', () => {
+    const [ten] = whatIfVariants(input([6, 9])).filter((v) => v.kind === 'road');
+    expect(ten).toMatchObject({ kind: 'road', widthM: 10, edgeIndex: 1, roadCount: 2 });
+    const [single] = whatIfVariants(input([6])).filter((v) => v.kind === 'road');
+    expect(single).toMatchObject({ edgeIndex: 0, roadCount: 1 });
   });
 
   it('AC-116 builds only the type variant when no road has a width yet', () => {

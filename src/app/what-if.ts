@@ -7,7 +7,15 @@ import type { BuildingType, EvaluateInput, EvaluateResult, RoadInput } from '../
 const ROAD_WIDTHS_M = [10, 12] as const;
 
 export type WhatIfVariant =
-  | { kind: 'road'; widthM: 10 | 12; input: EvaluateInput }
+  | {
+      kind: 'road';
+      widthM: 10 | 12;
+      input: EvaluateInput;
+      /** The plot edge of the road whose width changed. */
+      edgeIndex: number;
+      /** How many roads the engine accepts on this plot; the lines name the road only when it is more than one. */
+      roadCount: number;
+    }
   | { kind: 'type'; input: EvaluateInput };
 
 export interface WhatIfSet {
@@ -17,12 +25,42 @@ export interface WhatIfSet {
   results: { variant: WhatIfVariant; result: EvaluateResult }[];
 }
 
-/** The index of the road that governs: the widest, and the first in the list when widths are equal (the engine's choice). */
-function widestRoadIndex(roads: readonly RoadInput[]): number {
-  let widest = -1;
-  roads.forEach((road, index) => {
-    if (widest === -1 || road.widthM > roads[widest]!.widthM) widest = index;
-  });
+/** The widest road width the engine accepts. */
+const MAX_ROAD_WIDTH_M = 100;
+/** The engine merges corners closer than this, which leaves the edge between them with no frontage to be a road. */
+const COLLAPSED_EDGE_M = 0.01;
+const METRES_PER_DEGREE = 111_320;
+
+/** The length of plot edge `index` in metres, to the accuracy a 1 cm threshold needs. */
+function edgeLengthM(plot: EvaluateInput['plot'], index: number): number {
+  const a = plot[index]!;
+  const b = plot[(index + 1) % plot.length]!;
+  const midLatitude = (((a[1] + b[1]) / 2) * Math.PI) / 180;
+  return Math.hypot((b[0] - a[0]) * Math.cos(midLatitude) * METRES_PER_DEGREE, (b[1] - a[1]) * METRES_PER_DEGREE);
+}
+
+/**
+ * The roads the engine would use, in the order it takes them. It ignores an edge it has already taken, a width that is not
+ * more than 0 m and at most 100 m, an edge that is not on the plot, and an edge too short to be a frontage.
+ */
+function acceptedRoads(input: EvaluateInput): RoadInput[] {
+  const taken = new Set<number>();
+  const accepted: RoadInput[] = [];
+  for (const road of input.roads) {
+    const { edgeIndex, widthM } = road;
+    if (!Number.isInteger(edgeIndex) || edgeIndex < 0 || edgeIndex >= input.plot.length || taken.has(edgeIndex)) continue;
+    if (!Number.isFinite(widthM) || widthM <= 0 || widthM > MAX_ROAD_WIDTH_M) continue;
+    if (edgeLengthM(input.plot, edgeIndex) < COLLAPSED_EDGE_M) continue;
+    taken.add(edgeIndex);
+    accepted.push(road);
+  }
+  return accepted;
+}
+
+/** The road that governs: the widest, and the first in the list when widths are equal (the engine's choice). */
+function widestRoad(roads: readonly RoadInput[]): RoadInput | null {
+  let widest: RoadInput | null = null;
+  for (const road of roads) if (widest === null || road.widthM > widest.widthM) widest = road;
   return widest;
 }
 
@@ -35,12 +73,13 @@ const OTHER_TYPE: Record<BuildingType, BuildingType> = { condominium: 'office', 
  */
 export function whatIfVariants(input: EvaluateInput): WhatIfVariant[] {
   const variants: WhatIfVariant[] = [];
-  const widest = widestRoadIndex(input.roads);
-  if (widest !== -1) {
+  const accepted = acceptedRoads(input);
+  const widest = widestRoad(accepted);
+  if (widest !== null) {
     for (const widthM of ROAD_WIDTHS_M) {
-      if (widthM <= input.roads[widest]!.widthM) continue;
-      const roads = input.roads.map((road, index) => (index === widest ? { ...road, widthM } : road));
-      variants.push({ kind: 'road', widthM, input: { ...input, roads } });
+      if (widthM <= widest.widthM) continue;
+      const roads = input.roads.map((road) => (road.edgeIndex === widest.edgeIndex ? { ...road, widthM } : road));
+      variants.push({ kind: 'road', widthM, input: { ...input, roads }, edgeIndex: widest.edgeIndex, roadCount: accepted.length });
     }
   }
   variants.push({ kind: 'type', input: { ...input, buildingType: OTHER_TYPE[input.buildingType] } });

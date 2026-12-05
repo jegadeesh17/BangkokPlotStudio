@@ -768,8 +768,8 @@ async function checkResultsSummary(browser) {
 }
 
 // AC-116 to AC-123: the what-if lines under the summary table. An office on a road under 12 m shows what a 12 m road would allow
-// within a second of the last change, the lines stay marked as updating until new ones arrive, switching the building type
-// changes the type line, and typing in the road width box keeps keyboard focus throughout.
+// within a second of the last change, the lines stay marked as updating while a road width is typed, switching the building type
+// clears them at once and then shows the other type's line, and typing in the road width box keeps keyboard focus throughout.
 async function checkWhatIfLines(browser) {
   const page = await openApp(browser, { width: 1440, height: 900 });
   await page.locator('[data-example="regular"]').click();
@@ -781,6 +781,8 @@ async function checkWhatIfLines(browser) {
   // The "Regular plot" example is about 2,030 m², so as an office on an 8 m road the cap lifts only at 12 m.
   await page.locator('label.choice', { hasText: 'Office' }).click();
   await page.waitForFunction(() => document.querySelector('.summary-limit-reason') === null, null, { timeout: 5_000 });
+  // The lines for the office arrive within a second; the width is typed once they are there, so there are earlier lines to mark as updating.
+  await eventually(async () => ((await page.locator('.what-if').getAttribute('aria-busy')) === null ? (await lines()).length : 0), (n) => n > 0, 3_000);
   const road = page.locator('.road-row input[type="text"]').first();
   await road.click();
   await page.keyboard.press('Control+A');
@@ -801,8 +803,30 @@ async function checkWhatIfLines(browser) {
   const typeLine = async () => clean(await lines()).find((t) => t.startsWith('As ')) ?? '';
   const asCondo = await eventually(typeLine, (t) => t.startsWith('As a condominium: up to'), 3_000);
   check(/^As a condominium: up to [\d,]+ m² \(\+[\d,]+ m²\): a condominium has no 5,000 m² cap on a road under 12 m\.$/.test(asCondo), `as an office on 8 m the type line reads "${asCondo}" (AC-119)`);
+  // AC-123: switching the building type clears the lines at once, and the earlier type's line does not come back before the new set.
+  await page.evaluate(() => {
+    window.__staleLineSeen = false;
+    let cleared = false;
+    window.__staleLineWatch = new MutationObserver(() => {
+      const items = [...document.querySelectorAll('.what-if li')];
+      // Until the page redraws after the click the old lines are still there; once the list has been emptied, the line that
+      // belonged to the office ("As a condominium") must not come back while Condominium is the chosen type.
+      if (items.length === 0) cleared = true;
+      const condominiumChosen = document.querySelector('label.choice:has(input:checked)')?.textContent.includes('Condominium') === true;
+      if (cleared && condominiumChosen && items.some((li) => li.textContent.startsWith('As a condominium'))) window.__staleLineSeen = true;
+    });
+    window.__staleLineWatch.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+  });
   await page.locator('label.choice', { hasText: 'Condominium' }).click();
+  const clearedCount = await eventually(() => page.locator('.what-if li').count(), (n) => n === 0, 1_000);
+  check(clearedCount === 0, 'switching the building type clears the earlier what-if lines at once (AC-123)');
+  check((await page.locator('.what-if').getAttribute('aria-busy')) === null, 'the cleared list is not marked as updating (AC-123)');
   const asOffice = await eventually(typeLine, (t) => t.startsWith('As an office'), 3_000);
+  const staleSeen = await page.evaluate(() => {
+    window.__staleLineWatch.disconnect();
+    return window.__staleLineSeen;
+  });
+  check(staleSeen === false, 'the line for the building type the user left is not shown again after the switch (AC-123)');
   check(/^As an office: up to 5,000 m² \(\u2212[\d,]+ m²\): an office on a road under 12 m is capped at 5,000 m²\.$/.test(asOffice), `switching to a condominium changes the type line to "${asOffice}" (AC-119)`);
 
   // AC-123: a longer width types on without losing focus, and the lines settle on the last width: 12 m or wider shows no road line.
@@ -813,6 +837,20 @@ async function checkWhatIfLines(browser) {
   const settled = await eventually(async () => ((await page.locator('.what-if').getAttribute('aria-busy')) === null ? clean(await lines()) : null), (t) => t !== null && !t.some((l) => l.startsWith('On a ')), 2_000);
   check(Array.isArray(settled) && !settled.some((l) => l.startsWith('On a ')), `at 12 m no road line is shown (${JSON.stringify(settled)}) (AC-118)`);
   check(await roadFocused('12'), 'the road width box keeps keyboard focus after typing two characters (AC-123)');
+
+  // AC-116: on a plot with two roads, the line starts with the title the road list shows for the wider road.
+  await page.locator('[data-example="corner"]').click();
+  await page.locator('label.choice', { hasText: 'Office' }).click();
+  const boxes = page.locator('.road-row input[type="text"]');
+  for (const [order, width] of [[0, '6'], [1, '8']]) {
+    await boxes.nth(order).click();
+    await page.keyboard.press('Control+A');
+    await page.keyboard.type(width);
+  }
+  const named = await eventually(async () => clean(await lines()).find((t) => t.startsWith('Road ')) ?? '', Boolean, 3_000);
+  const widerTitle = clean([await page.locator('.road-row').nth(1).locator('.road-title').innerText()])[0];
+  check(/^Road 2 at 12 m: up to [\d,]+ m² \(now 5,000 m²\)\.$/.test(named), `with roads of 6 m and 8 m the 12 m line names the wider road: "${named}" (AC-116)`);
+  check(widerTitle.startsWith('Road 2'), `the road list titles that road "${widerTitle}" (AC-116)`);
   await page.context().close();
 }
 
