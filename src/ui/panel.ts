@@ -10,6 +10,7 @@ import { drawingHintVisible, h } from './dom';
 import type { Child } from './dom';
 import { formatArea, formatLength, formatMetres, formatRequirement, formatThaiArea, formatValue, superscriptUnits } from './format';
 import { STAGE_IDS, STAGE_LABELS, stageCaption } from './stepper';
+import { buildSummary } from './summary';
 import { designLabel, designVerdict, tooSmallMessage } from './verdict';
 
 export interface Panel {
@@ -293,6 +294,8 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
     }
     const children: Node[] = [];
     if (result.status === 'ok') {
+      // The summary comes first: the answer a developer opened the tool for, before the designs and the rules behind it (AC-94).
+      children.push(buildSummary(result, state.buildingType));
       const section = designsSection(result, state.buildingType, stepper.el);
       designsView = section.view;
       children.push(section.el);

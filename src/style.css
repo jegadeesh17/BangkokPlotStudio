@@ -682,6 +682,69 @@ summary:focus-visible {
   font-style: italic;
 }
 
+/* Results summary: the allowed floor area, then both designs side by side. Positioned so the visually hidden caption stays inside the panel. */
+.summary {
+  position: relative;
+}
+
+.summary-headline {
+  max-width: 60ch;
+  font-size: var(--text-lg);
+  line-height: var(--leading-tight);
+}
+
+.summary-headline strong {
+  font-weight: var(--weight-medium);
+  color: var(--accent);
+}
+
+.summary-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.summary-table col.measure {
+  width: 5.5rem;
+}
+
+.summary-table th,
+.summary-table td {
+  padding: var(--space-2) var(--space-2) var(--space-2) 0;
+  border-top: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: break-word;
+}
+
+.summary-table thead th {
+  border-top: 0;
+  border-bottom: 1px solid var(--line-strong);
+  font-weight: var(--weight-medium);
+}
+
+.summary-table tbody th {
+  font-weight: var(--weight-regular);
+  color: var(--ink-soft);
+}
+
+.summary-value {
+  display: block;
+  font-weight: var(--weight-medium);
+}
+
+.summary-share {
+  display: block;
+  color: var(--ink-soft);
+}
+
+.summary-reason {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--fail);
+}
+
 /* Designs */
 .segmented {
   display: grid;

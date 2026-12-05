@@ -1,0 +1,170 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { evaluate } from '../rules';
+import type { CheckLine, EvaluateResult } from '../rules';
+import { FIXTURE_INPUT, FIXTURE_RESULT } from '../rules/fixture';
+import { buildSummary, summaryModel } from './summary';
+
+type Ok = Extract<EvaluateResult, { status: 'ok' }>;
+const ok = FIXTURE_RESULT as Ok;
+const N = ' ';
+
+/** A copy of the fixture whose Design B fails with the given reason on its first failing line. */
+function withFailingB(reason: string): Ok {
+  const failing: CheckLine = { ruleId: 'tower-access', label: 'Tower road access', required: { comparator: '>=', value: 10, unit: 'm' }, achieved: { value: 7, unit: 'm' }, pass: false, reason };
+  const design = { ...ok.regimes.B.design, pass: false, checklist: [failing, ...ok.regimes.B.design.checklist] };
+  return { ...ok, regimes: { ...ok.regimes, B: { ...ok.regimes.B, design } } };
+}
+
+describe('summaryModel', () => {
+  // AC-94: the allowed floor area is the floor area ratio rule's value for the plot (8 x the 2,000 m² of P1).
+  it('AC-94 takes the allowed floor area from the floor area ratio rule', () => {
+    expect(summaryModel(ok, 'condominium').allowedFloorAreaM2).toBe(16000);
+  });
+
+  // AC-95: each design's share of the allowed floor area, as a rounded whole percent.
+  it('AC-95 gives each design its rounded share of the allowed floor area', () => {
+    const [a, b] = summaryModel(ok, 'condominium').columns;
+    expect(a.floorAreaM2).toBe(9793);
+    expect(a.percentOfLimit).toBe(61); // 9,793 / 16,000 = 61.2 %
+    expect(b.floorAreaM2).toBe(15993);
+    expect(b.percentOfLimit).toBe(100); // 99.96 % rounds up
+  });
+
+  // AC-95
+  it('AC-95 reports floors, height and footprint from each design', () => {
+    const [a, b] = summaryModel(ok, 'condominium').columns;
+    expect(a).toMatchObject({ id: 'A', label: 'Design A', floors: 7, heightM: 21 });
+    expect(b).toMatchObject({ id: 'B', label: 'Design B', floors: ok.regimes.B.design.floors.length, heightM: ok.regimes.B.design.heightM });
+    expect(a.footprintM2).toBeCloseTo(1399.3, 1);
+  });
+
+  // AC-95: a passing design has no reason; a failing one names it without the "Design B fails:" lead-in.
+  it('AC-95 gives a failing design its reason with a capital letter and no design label', () => {
+    const [a, b] = summaryModel(withFailingB('The road is 7.0 m wide; a tower needs at least 10 m.'), 'condominium').columns;
+    expect(a).toMatchObject({ pass: true, reason: '' });
+    expect(b.pass).toBe(false);
+    expect(b.reason).toBe('The road is 7 m wide; a tower needs at least 10 m');
+  });
+
+  // AC-95: the reasons that are not a checklist line also lose their label.
+  it('AC-95 states why a design with no buildable area or no room for a floor fails', () => {
+    const noArea = { ...ok, regimes: { ...ok.regimes, B: { ...ok.regimes.B, envelope: { ...ok.regimes.B.envelope, buildable: false } } } } as Ok;
+    expect(summaryModel(noArea, 'condominium').columns[1].reason).toBe('No buildable area after the setbacks');
+    const tooSmall = { ...ok, regimes: { ...ok.regimes, A: { ...ok.regimes.A, design: { ...ok.regimes.A.design, tooSmallForMinFloor: true } } } } as Ok;
+    expect(summaryModel(tooSmall, 'office').columns[0].reason).toMatch(/^Too small for an office floor/);
+  });
+
+  // Invalid input: a rule list without a floor area ratio value must not produce a percentage or a headline figure.
+  it('shows no percentage when the plot has no allowed floor area', () => {
+    const noFar = { ...ok, rules: ok.rules.map((rule) => (rule.id === 'far' ? { ...rule, valueForPlot: null } : rule)) } as Ok;
+    const model = summaryModel(noFar, 'condominium');
+    expect(model.allowedFloorAreaM2).toBeNull();
+    expect(model.columns.map((c) => c.percentOfLimit)).toEqual([null, null]);
+    const zero = { ...ok, rules: ok.rules.map((rule) => (rule.id === 'far' ? { ...rule, valueForPlot: 0 } : rule)) } as Ok;
+    expect(summaryModel(zero, 'condominium').columns.map((c) => c.percentOfLimit)).toEqual([null, null]);
+  });
+
+  // AC-94 and AC-95 against the real engine, so the model cannot drift from what evaluate returns.
+  it('AC-94 reads "16,000 m²" and AC-95 two designs for plot P1 from the engine', () => {
+    const result = evaluate(FIXTURE_INPUT);
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') return;
+    const model = summaryModel(result, 'condominium');
+    expect(model.allowedFloorAreaM2).toBe(16000);
+    expect(model.columns.map((c) => c.label)).toEqual(['Design A', 'Design B']);
+    for (const c of model.columns) expect(c.floorAreaM2 / 16000).toBeLessThanOrEqual(1);
+  });
+});
+
+// The builder needs `document`; Node has none, so a minimal stand-in is installed for these tests.
+class FakeNode {
+  readonly children: FakeNode[] = [];
+  readonly attributes = new Map<string, string>();
+  constructor(
+    readonly tag: string,
+    private text = '',
+  ) {}
+  setAttribute(name: string, value: string): void {
+    this.attributes.set(name, value);
+  }
+  append(...nodes: FakeNode[]): void {
+    this.children.push(...nodes);
+  }
+  get textContent(): string {
+    return this.tag === '#text' ? this.text : this.children.map((c) => c.textContent).join('');
+  }
+  all(tag: string): FakeNode[] {
+    return this.children.flatMap((c) => [...(c.tag === tag ? [c] : []), ...c.all(tag)]);
+  }
+}
+
+const fakeDocument = {
+  createElement: (tag: string) => new FakeNode(tag),
+  createTextNode: (text: string) => new FakeNode('#text', text),
+};
+
+describe('buildSummary', () => {
+  const globals = globalThis as { document?: unknown };
+  let saved: unknown;
+  beforeAll(() => {
+    saved = globals.document;
+    globals.document = fakeDocument;
+  });
+  afterAll(() => {
+    globals.document = saved;
+  });
+
+  const build = (result: Ok) => buildSummary(result, 'condominium') as unknown as FakeNode;
+  const rows = (root: FakeNode) => root.all('tbody')[0].children;
+  const rowByName = (root: FakeNode, name: string) => rows(root).find((tr) => tr.children[0].textContent === name);
+
+  // AC-94
+  it('AC-94 starts with the "What you can build" heading and the allowed floor area', () => {
+    const root = build(ok);
+    expect(root.tag).toBe('section');
+    expect(root.all('h2')[0].textContent).toBe('What you can build');
+    expect(root.all('p')[0].textContent).toBe(`Up to 16,000${N}m² of floor area on this plot`);
+  });
+
+  // AC-95
+  it('AC-95 has Design A and Design B columns and rows for floor area, floors, height, footprint and result', () => {
+    const root = build(ok);
+    expect(root.all('thead')[0].all('th').map((th) => th.textContent)).toEqual(['Measure', 'Design A', 'Design B']);
+    expect(rows(root).map((tr) => tr.children[0].textContent)).toEqual(['Floor area', 'Floors', 'Height', 'Footprint', 'Result']);
+  });
+
+  // AC-95: the table is readable by assistive technology: a caption, and row and column headers with scope.
+  it('AC-95 gives the table a caption and scoped row and column headers', () => {
+    const root = build(ok);
+    expect(root.all('caption')[0].textContent).toContain('Design A and Design B');
+    expect(root.all('thead')[0].all('th').every((th) => th.attributes.get('scope') === 'col')).toBe(true);
+    expect(rows(root).every((tr) => tr.children[0].tag === 'th' && tr.children[0].attributes.get('scope') === 'row')).toBe(true);
+  });
+
+  // AC-95
+  it('AC-95 shows each design\'s floor area with its share of the limit, and the other figures', () => {
+    const root = build(ok);
+    const floorArea = rowByName(root, 'Floor area');
+    expect(floorArea?.children[1].textContent).toBe(`9,793${N}m²61% of the limit`);
+    expect(floorArea?.children[2].textContent).toBe(`15,993${N}m²100% of the limit`);
+    expect(rowByName(root, 'Floors')?.children[1].textContent).toBe('7');
+    expect(rowByName(root, 'Height')?.children[1].textContent).toBe(`21${N}m`);
+    expect(rowByName(root, 'Footprint')?.children[1].textContent).toBe(`1,399${N}m²`);
+  });
+
+  // AC-95
+  it('AC-95 reads Pass for a passing design and Fail with the reason for a failing one', () => {
+    const result = rowByName(build(withFailingB('The road is 7.0 m wide; a tower needs at least 10 m.')), 'Result');
+    expect(result?.children[1].textContent).toBe('Pass');
+    expect(result?.children[2].textContent).toBe('FailThe road is 7 m wide; a tower needs at least 10 m');
+    expect(rowByName(build(ok), 'Result')?.children[2].textContent).toBe('Pass');
+  });
+
+  // Invalid input: with no floor area ratio value there is no headline and no percentage, and the table still shows.
+  it('leaves out the headline and the percentages when the plot has no allowed floor area', () => {
+    const noFar = { ...ok, rules: ok.rules.map((rule) => (rule.id === 'far' ? { ...rule, valueForPlot: null } : rule)) } as Ok;
+    const root = build(noFar);
+    expect(root.all('p')).toHaveLength(0);
+    expect(rowByName(root, 'Floor area')?.children[1].textContent).toBe(`9,793${N}m²`);
+  });
+});

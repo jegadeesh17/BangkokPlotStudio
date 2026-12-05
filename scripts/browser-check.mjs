@@ -19,6 +19,7 @@ const SHOT_START = join(SHOT_DIR, 'plot-studio-start.png');
 const SHOT_DESIGN_B = join(SHOT_DIR, 'plot-studio-design-b.png');
 const SHOT_HEIGHT_PLANE = join(SHOT_DIR, 'plot-studio-height-plane.png');
 const SHOT_SETBACKS = join(SHOT_DIR, 'plot-studio-setbacks.png');
+const SHOT_SUMMARY = join(SHOT_DIR, 'plot-studio-summary.png');
 // Plot P1 is centred here, a spot inside the zone that has real buildings under it.
 const CENTRE = [100.5635, 13.7295];
 // The map opens on the centroid of the ย.10-7 outline, read from the same file the app draws it from.
@@ -574,6 +575,76 @@ async function checkExampleSites(browser) {
     }
     check(problems.length === 0, `${label} sits on open land beside a mapped street${problems.length ? `: ${problems.join(' ')}` : ''} (AC-93)`);
   }
+  await page.context().close();
+}
+
+// AC-94 to AC-97: the "What you can build" summary opens the results. On the "Regular plot" example at 1440 x 900 its heading and
+// the Floor area row are inside the panel without scrolling; the headline is 8 x the plot area; on "Narrow road" Design B fails
+// with its reason; and it follows a road width typed in the box, which keeps keyboard focus.
+async function checkResultsSummary(browser) {
+  const page = await openApp(browser, { width: 1440, height: 900 });
+  const loadExample = async (id) => {
+    await page.locator(`[data-example="${id}"]`).click();
+    await page.waitForSelector('.summary', { state: 'attached', timeout: 10_000 });
+  };
+  const resultRow = (name) => page.locator('.summary-table tbody tr').filter({ has: page.locator(`th:text-is("${name}")`) });
+  const toNumber = (text) => Number(text.replace(/[^\d.]/g, ''));
+
+  await loadExample('regular');
+  const inside = (box, panel) => box !== null && panel !== null && box.y >= panel.y && box.y + box.height <= panel.y + panel.height && box.x >= panel.x && box.x + box.width <= panel.x + panel.width;
+  const panelBox = await page.locator('#panel').boundingBox();
+  const headingBox = await page.locator('#summary-heading').boundingBox();
+  const rowBox = await resultRow('Floor area').boundingBox();
+  const scrollTop = await page.evaluate(() => document.getElementById('panel').scrollTop);
+  check(scrollTop === 0 && (await page.locator('#summary-heading').innerText()) === 'What you can build', 'the panel opens at the top with the "What you can build" heading (AC-96)');
+  check(inside(headingBox, panelBox), `the "What you can build" heading is inside the visible panel at 1440 x 900 without scrolling (heading ${headingBox && Math.round(headingBox.y)}-${headingBox && Math.round(headingBox.y + headingBox.height)}, panel ${panelBox && Math.round(panelBox.y)}-${panelBox && Math.round(panelBox.y + panelBox.height)}) (AC-96)`);
+  check(inside(rowBox, panelBox), `the Floor area row is inside the visible panel at 1440 x 900 without scrolling (row ${rowBox && Math.round(rowBox.y)}-${rowBox && Math.round(rowBox.y + rowBox.height)}, panel ${panelBox && Math.round(panelBox.y)}-${panelBox && Math.round(panelBox.y + panelBox.height)}) (AC-96)`);
+  const first = await page.locator('#panel .results > :first-child').getAttribute('aria-labelledby');
+  check(first === 'summary-heading', 'the summary is the first thing in the results, above the concept designs (AC-94)');
+
+  // AC-94: "Up to {8 x plot area} of floor area on this plot".
+  const headline = (await page.locator('.summary-headline').innerText()).replace(/\s/g, ' ');
+  const plotArea = toNumber((await page.locator('.facts dd').first().innerText()).split('\n')[0].replace(/m²/, ''));
+  const allowed = toNumber(headline.replace(/^Up to /, '').replace(/ m².*$/, ''));
+  check(/^Up to [\d,]+ m² of floor area on this plot$/.test(headline) && Math.abs(allowed - 8 * plotArea) <= 8, `the headline reads "${headline}", 8 x the ${plotArea} m² plot (AC-94)`);
+
+  // AC-95: the table's columns, rows, and the share of the limit.
+  const columns = await page.locator('.summary-table thead th').allInnerTexts();
+  check(JSON.stringify(columns.slice(1)) === JSON.stringify(['Design A', 'Design B']), `the summary table has Design A and Design B columns (${JSON.stringify(columns)}) (AC-95)`);
+  const rowNames = await page.locator('.summary-table tbody th').allInnerTexts();
+  check(JSON.stringify(rowNames) === JSON.stringify(['Floor area', 'Floors', 'Height', 'Footprint', 'Result']), `the rows are Floor area, Floors, Height, Footprint and Result (${JSON.stringify(rowNames)}) (AC-95)`);
+  const shares = await resultRow('Floor area').locator('.summary-share').allInnerTexts();
+  const cardAreas = await page.locator('.design .facts dd.num').evaluateAll((els) => els.filter((el, i) => i % 4 === 0).map((el) => el.textContent));
+  check(shares.length === 2 && shares.every((t) => /^\d+% of the limit$/.test(t)), `each design's floor area shows its share of the limit (${JSON.stringify(shares)}) (AC-95)`);
+  const tableAreas = await resultRow('Floor area').locator('.summary-value').allInnerTexts();
+  check(cardAreas.length === 2 && tableAreas.every((t, i) => t === cardAreas[i]), `the table's floor areas ${JSON.stringify(tableAreas)} match the design cards ${JSON.stringify(cardAreas)} (AC-95)`);
+  const percentOk = tableAreas.every((t, i) => Math.abs(Number(shares[i].match(/^\d+/)[0]) - Math.round((toNumber(t) / allowed) * 100)) <= 1);
+  check(percentOk, `each share is the design's floor area over the allowed ${allowed} m², rounded (AC-95)`);
+  const regularResult = await resultRow('Result').locator('td').allInnerTexts();
+  check(regularResult.length === 2 && regularResult.every((t) => /^(Pass|Fail)/.test(t)), `the Result row reads Pass or Fail for both designs (${JSON.stringify(regularResult)}) (AC-95)`);
+  await page.screenshot({ path: SHOT_SUMMARY });
+  console.log(`screenshot: ${SHOT_SUMMARY}`);
+
+  // AC-97: a width typed in the road box updates the summary and the box keeps focus. 7 m is too narrow for the tower.
+  const road = page.locator('.road-row input').first();
+  await road.click();
+  await page.keyboard.press('Control+A');
+  await page.keyboard.type('7');
+  const typed = await eventually(() => resultRow('Result').locator('td').nth(1).innerText(), (t) => /^Fail/.test(t), 5_000);
+  const stillFocused = await page.evaluate(() => document.activeElement?.matches('.road-row input') === true && document.activeElement.value === '7');
+  check(/^Fail/.test(typed) && /road is 7\s*m wide/i.test(typed), `typing 7 in the road width box turns Design B to Fail with its reason in the summary (${JSON.stringify(typed)}) (AC-97)`);
+  check(stillFocused, 'the road width box keeps keyboard focus while the summary updates (AC-97)');
+
+  // AC-97: switching the building type updates the table without a reload.
+  const before = await resultRow('Floor area').innerText();
+  await page.locator('label.choice', { hasText: 'Office' }).click();
+  const after = await eventually(() => resultRow('Floor area').innerText(), (t) => t !== before, 5_000);
+  check(after !== before && (await page.locator('.summary-headline').count()) === 1, 'changing the building type updates the summary table in place (AC-97)');
+
+  // AC-95: "Narrow road" (a 7 m road) shows Fail with the access reason for Design B, and Design A still passes.
+  await loadExample('narrow');
+  const narrow = await eventually(() => resultRow('Result').locator('td').allInnerTexts(), (t) => t.length === 2 && /^Fail/.test(t[1]), 5_000);
+  check(/^Pass/.test(narrow[0]) && /^Fail/.test(narrow[1]) && /road is 7\s*m wide; a tower needs at least 10\s*m/i.test(narrow[1]), `on Narrow road the Design B column shows Fail with its reason (${JSON.stringify(narrow)}) (AC-95)`);
   await page.context().close();
 }
 
@@ -1597,6 +1668,7 @@ async function main() {
     await checkPanelStates(browser);
     await checkRoadSuggestion(browser);
     await checkExampleSites(browser);
+    await checkResultsSummary(browser);
     await checkBuildingTypeAndThaiUnits(browser);
     await checkRuleStepper(browser);
     await checkShareLink(browser);
