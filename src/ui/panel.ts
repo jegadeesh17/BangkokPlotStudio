@@ -2,6 +2,7 @@
 // Built with plain DOM. Each section is rebuilt only when what it shows changes, so typing in the road-width box is never interrupted.
 import { EXAMPLES, findExample } from '../app/examples';
 import type { ExamplePlot } from '../app/examples';
+import type { WhatIfSet } from '../app/what-if';
 import type { AppAction, AppState, Regime } from '../app/store';
 import type { Frame } from '../app/scheduler';
 import { MAX_VERTICES } from '../editor/editor-reducer';
@@ -11,13 +12,19 @@ import type { Child } from './dom';
 import { formatArea, formatLength, formatMetres, formatRequirement, formatThaiArea, formatValue, superscriptUnits } from './format';
 import { floorAreaLimits, openSpaceNeeds, ruleCopy } from './rule-copy';
 import { STAGE_IDS, STAGE_LABELS, stageCaption } from './stepper';
-import { buildSummary } from './summary';
+import { buildSummary, fillWhatIf } from './summary';
 import { designLabel, designVerdict, tooSmallMessage } from './verdict';
+import { whatIfLines } from './what-if-lines';
 
 export interface Panel {
   render(frame: Frame): void;
   /** Closes every rule "Details" disclosure the user has opened: a new plot starts with all of them closed (AC-108). */
   closeRuleDetails(): void;
+  /**
+   * Shows the what-if lines for the result now on screen, or none for null. Only the list under the summary table changes, so
+   * the road-width boxes are not rebuilt and typing in one keeps its focus.
+   */
+  renderWhatIf(set: WhatIfSet | null): void;
 }
 
 type Dispatch = (action: AppAction) => void;
@@ -193,6 +200,9 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
   let lastResult: EvaluateResult | null | undefined;
   let lastShown: Regime | undefined;
   let designsView: DesignsView | null = null;
+  // The what-if lines on screen. After the result changes they stay, marked as pending, until lines for the new result arrive.
+  let whatIf: { lines: string[]; pending: boolean } = { lines: [], pending: false };
+  let shownOk: { result: Extract<EvaluateResult, { status: 'ok' }>; buildingType: BuildingType } | null = null;
 
   function renderStep(state: AppState, result: EvaluateResult | null, error: string | null): void {
     const { vertices, closed, roads } = state.editor;
@@ -325,6 +335,9 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
     lastResult = result;
     lastShown = state.shown;
     designsView = null;
+    shownOk = result?.status === 'ok' ? { result, buildingType: state.buildingType } : null;
+    // Lines for an earlier result stay (dimmed) while the new ones are worked out; with no ok result there is nothing to compare.
+    whatIf = shownOk === null ? { lines: [], pending: false } : { lines: whatIf.lines, pending: whatIf.lines.length > 0 };
     if (!result || result.status === 'invalid') {
       resultsEl.replaceChildren();
       return;
@@ -332,7 +345,7 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
     const children: Node[] = [];
     if (result.status === 'ok') {
       // The summary comes first: the answer a developer opened the tool for, before the designs and the rules behind it (AC-94).
-      children.push(buildSummary(result, state.buildingType));
+      children.push(buildSummary(result, state.buildingType, whatIf));
       const section = designsSection(result, state.buildingType, stepper.el);
       designsView = section.view;
       children.push(section.el);
@@ -367,6 +380,11 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
       openRules.clear();
       // The results stay as they are when the new plot gives the same ones, so close what is on screen as well.
       for (const details of root.querySelectorAll<HTMLDetailsElement>('details.rule-details[open]')) details.open = false;
+    },
+    renderWhatIf(set) {
+      whatIf = { lines: set === null || shownOk === null ? [] : whatIfLines(shownOk.result, set, shownOk.buildingType), pending: false };
+      const list = resultsEl.querySelector<HTMLElement>('.what-if');
+      if (list) fillWhatIf(list, whatIf.lines, whatIf.pending);
     },
     render({ state, result, error }) {
       syncBuildingType(state.buildingType);

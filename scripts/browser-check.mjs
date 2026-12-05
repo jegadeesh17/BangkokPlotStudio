@@ -767,6 +767,55 @@ async function checkResultsSummary(browser) {
   await page.context().close();
 }
 
+// AC-116 to AC-123: the what-if lines under the summary table. An office on a road under 12 m shows what a 12 m road would allow
+// within a second of the last change, the lines stay marked as updating until new ones arrive, switching the building type
+// changes the type line, and typing in the road width box keeps keyboard focus throughout.
+async function checkWhatIfLines(browser) {
+  const page = await openApp(browser, { width: 1440, height: 900 });
+  await page.locator('[data-example="regular"]').click();
+  await page.waitForSelector('.summary', { state: 'attached', timeout: 10_000 });
+  const lines = () => page.locator('.what-if li').allInnerTexts();
+  const clean = (texts) => texts.map((t) => t.replace(/\s/g, ' '));
+  const roadFocused = (value) => page.evaluate((v) => document.activeElement?.matches('.road-row input[type="text"]') === true && document.activeElement.value === v, value);
+
+  // The "Regular plot" example is about 2,030 m², so as an office on an 8 m road the cap lifts only at 12 m.
+  await page.locator('label.choice', { hasText: 'Office' }).click();
+  await page.waitForFunction(() => document.querySelector('.summary-limit-reason') === null, null, { timeout: 5_000 });
+  const road = page.locator('.road-row input[type="text"]').first();
+  await road.click();
+  await page.keyboard.press('Control+A');
+  await page.keyboard.type('8');
+  const typedAt = Date.now();
+  await eventually(() => page.locator('.summary-limit-reason').count(), (n) => n === 1, 5_000);
+  check((await page.locator('.what-if').getAttribute('aria-busy')) === 'true', 'until the new lines arrive, the earlier ones stay and are marked as updating (AC-123)');
+  const twelve = await eventually(async () => clean(await lines()).find((t) => /^On a 12 m road: up to [\d,]+ m² \(now 5,000 m²\)\.$/.test(t)) ?? '', Boolean, 1_000 - (Date.now() - typedAt));
+  const elapsed = Date.now() - typedAt;
+  check(twelve !== '' && elapsed <= 1_000, `the 12 m line "${twelve}" is shown within 1 s of the last change (${elapsed} ms) (AC-116, AC-123)`);
+  check((await page.locator('.what-if').getAttribute('aria-busy')) === null, 'the lines are no longer marked as updating once the new ones are shown (AC-123)');
+  check(await roadFocused('8'), 'the road width box keeps keyboard focus while the what-if lines update (AC-123)');
+  const table = await page.locator('.summary-table').boundingBox();
+  const list = await page.locator('.what-if').boundingBox();
+  check(table !== null && list !== null && list.y >= table.y + table.height - 1, 'the what-if lines sit below the comparison table, so the headline and Floor area row stay in view (AC-96)');
+
+  // AC-119: the type line follows the building type.
+  const typeLine = async () => clean(await lines()).find((t) => t.startsWith('As ')) ?? '';
+  const asCondo = await eventually(typeLine, (t) => t.startsWith('As a condominium: up to'), 3_000);
+  check(/^As a condominium: up to [\d,]+ m² \(\+[\d,]+ m²\): a condominium has no 5,000 m² cap on a road under 12 m\.$/.test(asCondo), `as an office on 8 m the type line reads "${asCondo}" (AC-119)`);
+  await page.locator('label.choice', { hasText: 'Condominium' }).click();
+  const asOffice = await eventually(typeLine, (t) => t.startsWith('As an office'), 3_000);
+  check(/^As an office: up to 5,000 m² \(\u2212[\d,]+ m²\): an office on a road under 12 m is capped at 5,000 m²\.$/.test(asOffice), `switching to a condominium changes the type line to "${asOffice}" (AC-119)`);
+
+  // AC-123: a longer width types on without losing focus, and the lines settle on the last width: 12 m or wider shows no road line.
+  await road.click();
+  await page.keyboard.press('Control+A');
+  await page.keyboard.type('1');
+  await page.keyboard.type('2');
+  const settled = await eventually(async () => ((await page.locator('.what-if').getAttribute('aria-busy')) === null ? clean(await lines()) : null), (t) => t !== null && !t.some((l) => l.startsWith('On a ')), 2_000);
+  check(Array.isArray(settled) && !settled.some((l) => l.startsWith('On a ')), `at 12 m no road line is shown (${JSON.stringify(settled)}) (AC-118)`);
+  check(await roadFocused('12'), 'the road width box keeps keyboard focus after typing two characters (AC-123)');
+  await page.context().close();
+}
+
 // The road-width slider beside each width box (AC-110 to AC-115): range and marks, setting it, typing against it, the keyboard, and a phone.
 async function checkRoadWidthSlider(browser) {
   const addressHash = (p) => p.evaluate(() => window.location.hash);
@@ -2167,6 +2216,7 @@ async function main() {
     await checkRoadSuggestion(browser);
     await checkExampleSites(browser);
     await checkResultsSummary(browser);
+    await checkWhatIfLines(browser);
     await checkRoadWidthSlider(browser);
     await checkBuildingTypeAndThaiUnits(browser);
     await checkRuleStepper(browser);

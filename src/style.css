@@ -904,6 +904,30 @@ summary:focus-visible {
   color: var(--fail);
 }
 
+/* What a wider road or the other building type would allow. Below the table so the headline and the Floor area row stay in view. */
+.what-if {
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 0;
+  padding: var(--space-3) 0 0;
+  border-top: 1px solid var(--line);
+  list-style: none;
+  font-size: var(--text-sm);
+}
+
+.what-if[hidden] {
+  display: none;
+}
+
+.what-if li {
+  max-width: 60ch;
+}
+
+/* Lines for the previous input, while the new ones are worked out. Dimmed by colour, which keeps the text readable. */
+.what-if[aria-busy='true'] {
+  color: var(--ink-soft);
+}
+
 /* Designs */
 .segmented {
   display: grid;

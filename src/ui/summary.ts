@@ -103,7 +103,36 @@ function badge(pass: boolean): HTMLElement {
   return h('span', { class: `badge ${pass ? 'pass' : 'fail'}` }, pass ? 'Pass' : 'Fail');
 }
 
-export function buildSummary(result: OkResult, buildingType: BuildingType): HTMLElement {
+/** The what-if list. `pending` marks lines that belong to an earlier input while new ones are worked out. */
+function whatIfList(lines: readonly string[], pending: boolean): HTMLElement {
+  return h(
+    'ul',
+    {
+      class: 'what-if',
+      'aria-label': 'What a wider road or the other building type would change',
+      hidden: lines.length === 0,
+      'aria-busy': pending && lines.length > 0 ? 'true' : undefined,
+      'data-lines': lines.join('\n'),
+    },
+    ...lines.map((line) => h('li', {}, line)),
+  );
+}
+
+/**
+ * Puts the what-if lines into the list `buildSummary` made, and nothing else, so the rest of the panel (the road-width boxes
+ * above all) is left alone. The same lines again leave the elements as they are, so a screen reader is not read them twice.
+ */
+export function fillWhatIf(list: HTMLElement, lines: readonly string[], pending: boolean): void {
+  const fresh = whatIfList(lines, pending);
+  list.hidden = fresh.hidden;
+  if (fresh.hasAttribute('aria-busy')) list.setAttribute('aria-busy', 'true');
+  else list.removeAttribute('aria-busy');
+  if (list.getAttribute('data-lines') === fresh.getAttribute('data-lines')) return;
+  list.setAttribute('data-lines', fresh.getAttribute('data-lines') ?? '');
+  list.replaceChildren(...fresh.children);
+}
+
+export function buildSummary(result: OkResult, buildingType: BuildingType, whatIf: { lines: readonly string[]; pending: boolean } = { lines: [], pending: false }): HTMLElement {
   const model = summaryModel(result, buildingType);
   const [a, b] = model.columns;
   const cells = (render: (c: SummaryColumn) => HTMLElement): HTMLElement[] => model.columns.map(render);
@@ -136,5 +165,7 @@ export function buildSummary(result: OkResult, buildingType: BuildingType): HTML
         row('Result', (c) => h('td', {}, badge(c.pass), !c.pass && c.reason !== '' && h('span', { class: 'summary-reason' }, c.reason))),
       ),
     ),
+    // Below the table, not between the headline and the table, so the figures stay in view without scrolling (AC-96).
+    whatIfList(whatIf.lines, whatIf.pending),
   );
 }
