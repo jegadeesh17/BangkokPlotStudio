@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Three one-click example plots on real land beside named streets (regular, corner, narrow road).
 - Shareable link that stores the plot, road edges, widths and building type in the page address.
 - Fuzz, awkward-plot and performance tests for both building types.
+- "What you can build" summary at the top of the results: the allowed floor area and a Design A / Design B table (floor area and its share of the limit, floors, height, footprint, pass or fail with the reason).
+- Plain-language rule rows, with the legal formula and source in a "Details" disclosure; the open-space row states each design's own requirement.
+- A small notice when map tiles keep failing after the map has loaded.
 
 ### Changed
 
@@ -34,6 +37,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Camera framing keeps the top of the tall tower in view; the phone legend clears the map credits.
 - "Drawing needs a mouse" shows only on devices without a fine pointer.
 - Control borders have higher contrast.
+- Clicking a suggested road edge confirms it instead of removing it; the road row's Remove control still removes it (ADR-0029).
+- The camera reframes the plot shortly after a road-width change makes the tallest design grow or shrink by 3 m or more.
+- Shorter design tab labels ("A · Mid-rise slab", "B · Tower"), the plot actions on one row on desktop, and clearer wording for the mid-rise floor-area limit in the rule stepper.
+- Shop and point-of-interest icons are hidden on the base map; street names stay.
 
 ### Fixed
 
