@@ -868,6 +868,7 @@ async function checkRuleStepper(browser) {
   await showDesign('A');
   const capA = await eventually(caption, (c) => c.startsWith('Floor-area cap') && c !== capB);
   check(/removes 4\d\d m² of floor area/.test(capA) && capA.includes('10,000 m²'), `Design A's floor-area cap removes about 472 m² against 10,000 m² ("${capA}") (AC-55)`);
+  check(/\(a mid-rise building must stay under 10,000 m²\)$/.test(capA) && !capA.includes('may have here'), `Design A's floor-area cap says a mid-rise building must stay under 10,000 m² ("${capA}") (AC-102)`);
 
   // AC-56, AC-57: the step is kept when the design, the road width or the building type changes.
   await stepTo('far-cap');
@@ -1324,7 +1325,40 @@ async function checkPageContainedAndPanelLayout(browser) {
     await page.evaluate(() => {
       document.getElementById('panel').scrollTop = 0;
     });
+    // AC-100: each design tab is one line tall (its height is its padding, borders and one line of text), at 1440 and at 390.
+    const tabs = await page.evaluate(() =>
+      [...document.querySelectorAll('[role="tab"]')].map((tab) => {
+        const style = getComputedStyle(tab);
+        const chrome = ['paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth'].reduce((sum, key) => sum + parseFloat(style[key]), 0);
+        const line = style.lineHeight === 'normal' ? parseFloat(style.fontSize) * 1.5 : parseFloat(style.lineHeight);
+        return { text: tab.textContent, height: tab.getBoundingClientRect().height, oneLine: Math.max(line + chrome, parseFloat(style.minHeight) || 0) };
+      }),
+    );
+    check(
+      tabs.length === 2 && tabs[0].text === 'A · Mid-rise slab' && tabs[1].text === 'B · Tower' && tabs.every((t) => t.height <= t.oneLine + 1),
+      `${label}: the design tabs read ${JSON.stringify(tabs.map((t) => t.text))} and each is one line tall (${JSON.stringify(tabs.map((t) => Math.round(t.height)))} px, one line ${Math.round(tabs[0].oneLine)} px) (AC-100)`,
+    );
+    if (viewport.width === 390) {
+      await page.locator('[role="tablist"]').scrollIntoViewIfNeeded();
+      const tabShot = join(SHOT_DIR, 'plot-studio-design-tabs-390x844.png');
+      await page.screenshot({ path: tabShot });
+      console.log(`screenshot: ${tabShot}`);
+      await page.evaluate(() => {
+        document.getElementById('panel').scrollTop = 0;
+      });
+    }
+    const cardHeads = await page.locator('.design h3').allInnerTexts();
+    check(cardHeads.length === 2 && cardHeads.every((t) => /^Design [AB]: /.test(t)), `${label}: the design card headings keep the full names (${JSON.stringify(cardHeads)}) (AC-100)`);
     const before = { clear: await box(page, '[data-action="clear"]'), copy: await box(page, '[data-action="copy-link"]') };
+    const recentreBox = await box(page, '[data-action="recentre"]');
+    if (viewport.width === 1440) {
+      const tops = [recentreBox.y, before.copy.y, before.clear.y];
+      check(tops.every((y) => Math.abs(y - tops[0]) < 1), `${label}: Recentre on plot, Copy link and Clear plot sit on one row (tops ${JSON.stringify(tops.map(Math.round))}) (AC-101)`);
+    } else {
+      const wide = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth }));
+      check(wide.scrollWidth <= wide.innerWidth, `${label}: the page has no horizontal scroll (${wide.scrollWidth} of ${wide.innerWidth} px) (AC-101)`);
+      check([recentreBox, before.copy, before.clear].every((b) => b.height >= 44), `${label}: the plot action buttons are at least 44 px tall (AC-101)`);
+    }
     await page.click('[data-action="copy-link"]');
     const announced = await eventually(() => page.locator('#panel p[role="status"]:not(:empty)').allInnerTexts(), (t) => t.includes('Link copied'), 3_000);
     const after = { clear: await box(page, '[data-action="clear"]'), copy: await box(page, '[data-action="copy-link"]') };
@@ -1488,6 +1522,17 @@ async function main() {
     // Real buildings under the plot are hidden while it is drawn (AC-26) and that follows a vertex move (AC-37).
     const underP1 = await buildingsTouching(page, P1);
     check(underP1.layer !== null, 'the style has a 3D building layer to cut');
+    // AC-103: shop and point-of-interest layers are hidden; street names, transit lines and the zone outline stay.
+    const layers = await page.evaluate(() => {
+      const { map } = window.__plotStudio;
+      return map.getStyle().layers.map((layer) => ({ id: layer.id, sourceLayer: layer['source-layer'] ?? null, visible: map.getLayoutProperty(layer.id, 'visibility') !== 'none' }));
+    });
+    const poiLayers = layers.filter((layer) => layer.sourceLayer === 'poi');
+    const visiblePoi = poiLayers.filter((layer) => layer.visible).map((layer) => layer.id);
+    check(poiLayers.length > 0 && visiblePoi.length === 0, `no visible map layer has the source layer poi (${poiLayers.length} poi layers, visible: ${JSON.stringify(visiblePoi)}) (AC-103)`);
+    const visibleNames = layers.filter((layer) => layer.visible && /name/.test(layer.sourceLayer ?? '')).length;
+    const zoneVisible = await page.evaluate(() => window.__plotStudio.map.getStyle().layers.filter((layer) => /zone/.test(layer.id)).every((layer) => window.__plotStudio.map.getLayoutProperty(layer.id, 'visibility') !== 'none'));
+    check(visibleNames > 0 && zoneVisible, `street name layers stay visible (${visibleNames}) and so does the zone outline (AC-103)`);
     check(underP1.source > 0, `P1 sits over real buildings in the map data (${underP1.source} touching)`);
     await page.waitForFunction(() => window.__plotStudio.map.loaded(), null, { timeout: 15_000 });
     const renderedUnderP1 = await eventually(() => buildingsTouching(page, P1), (b) => b.rendered === 0);

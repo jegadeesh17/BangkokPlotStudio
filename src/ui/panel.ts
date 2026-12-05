@@ -505,6 +505,9 @@ function rulesSection(result: Exclude<EvaluateResult, { status: 'invalid' }>): H
   );
 }
 
+/** Short tab text so both tabs fit on one line; the design card heading keeps the full design name (AC-100). */
+const TAB_LABELS: Record<Regime, string> = { A: 'A · Mid-rise slab', B: 'B · Tower' };
+
 function designsSection(result: Extract<EvaluateResult, { status: 'ok' }>, buildingType: BuildingType, stepperEl: HTMLElement): { el: HTMLElement; view: DesignsView } {
   const tabs = {} as Record<Regime, HTMLElement>;
   const verdicts = {} as Record<Regime, HTMLElement>;
@@ -524,7 +527,7 @@ function designsSection(result: Extract<EvaluateResult, { status: 'ok' }>, build
         'data-action': `show-${regime}`,
         'data-regime': regime,
       },
-      design.name,
+      TAB_LABELS[regime],
     );
     const verdict = designVerdict(design, envelope.buildable, buildingType);
     verdicts[regime] = h(

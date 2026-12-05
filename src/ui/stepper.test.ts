@@ -55,6 +55,16 @@ describe('stageCaption', () => {
     expect(stageCaption(stage({ id: 'far-cap', capacityM2: 8000, limitM2: 10000 }), 'A', 'condominium')).toBe('Floor-area cap: not binding');
   });
 
+  // AC-102
+  it('AC-102 tells Design A that a mid-rise building must stay under the limit, for either building type', () => {
+    const cap = stage({ id: 'far-cap', removed: { value: 657, unit: 'm2' }, capacityM2: 10657, limitM2: 10000 });
+    const expected = `Floor-area cap: removes 657${N}m² of floor area (a mid-rise building must stay under 10,000${N}m²)`;
+    expect(stageCaption(cap, 'A', 'condominium')).toBe(expected);
+    expect(stageCaption(cap, 'A', 'office')).toBe(expected);
+    expect(stageCaption(cap, 'A', 'condominium')).not.toContain('may have here');
+    expect(stageCaption(stage({ id: 'far-cap', removed: { value: 657, unit: 'm2' } }), 'A', 'condominium')).toBe(`Floor-area cap: removes 657${N}m² of floor area`);
+  });
+
   // AC-58
   it('AC-58 says "No buildable area" for the height plane and the cap when nothing is left, and keeps the plain line', () => {
     expect(stageCaption(stage({ id: 'height-plane', outline: none, groundAreaM2: 0 }), 'A', 'condominium')).toBe(`${HEIGHT_PLANE_EXPLANATION} No buildable area`);

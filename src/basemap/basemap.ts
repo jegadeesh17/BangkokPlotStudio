@@ -58,6 +58,7 @@ export interface Basemap {
 const TILE_SOURCE_ID = 'openmaptiles';
 const ROAD_LAYER = 'transportation';
 const BUILDING_LAYER = 'building';
+const POI_LAYER = 'poi';
 const ROAD_CLASSES = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service']);
 
 /** The part of a tile feature the road filter reads. */
@@ -227,8 +228,16 @@ export function createBasemap(container: string | HTMLElement): Basemap {
   let styleLoaded = false;
   const statusMachine = createStatusMachine(map);
 
+  // Shop and point-of-interest icons and labels compete with the plot and its envelope; street names, transit lines and the zone outline stay (AC-103).
+  const hidePointsOfInterest = (): void => {
+    for (const layer of map.getStyle().layers ?? []) {
+      if ((layer as { 'source-layer'?: string })['source-layer'] === POI_LAYER) map.setLayoutProperty(layer.id, 'visibility', 'none');
+    }
+  };
+
   map.on('load', () => {
     styleLoaded = true;
+    hidePointsOfInterest();
     if (map.getLayer(STYLE_BUILDING_LAYER_ID)) {
       // Restyle the style's own extrusion layer rather than stacking a second one over the same buildings.
       map.setPaintProperty(STYLE_BUILDING_LAYER_ID, 'fill-extrusion-height', ['coalesce', ['get', 'render_height'], 10]);

@@ -395,7 +395,7 @@ p {
 
 /* Wide enough for "Link copied", so the label change does not move the buttons beside it */
 .copy-link {
-  min-width: 8.5rem;
+  min-width: 7.5rem;
 }
 
 .copy-link.is-failed {
@@ -487,6 +487,13 @@ p {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
+}
+
+/* In the side panel, "Recentre on plot", "Copy link" and "Clear plot" share one row; on a phone they may wrap (AC-101). */
+@media (min-width: 52.01rem) {
+  .actions .btn {
+    padding-inline: var(--space-3);
+  }
 }
 
 .btn,
@@ -795,6 +802,8 @@ summary:focus-visible {
 
 .seg {
   justify-self: stretch;
+  padding-inline: var(--space-2);
+  white-space: nowrap;
 }
 
 .seg[aria-selected='true'] {

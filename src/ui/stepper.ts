@@ -48,7 +48,13 @@ export function stageCaption(stage: EnvelopeStage, regime: Regime, type: Buildin
       if (noGround) return 'No buildable area';
       const removed = stage.removed?.value ?? 0;
       if (removed <= 0) return 'Floor-area cap: not binding';
-      const limit = stage.limitM2 === undefined ? '' : ` (the most ${TYPE_NAMES[type]} may have here is ${formatArea(stage.limitM2)})`;
+      // Design A is the mid-rise design, so its limit is stated as a building that must stay under it; Design B's reads as the most the type may have.
+      const limit =
+        stage.limitM2 === undefined
+          ? ''
+          : regime === 'A'
+            ? ` (a mid-rise building must stay under ${formatArea(stage.limitM2)})`
+            : ` (the most ${TYPE_NAMES[type]} may have here is ${formatArea(stage.limitM2)})`;
       return `Floor-area cap: removes ${formatArea(removed)} of floor area${limit}`;
     }
   }

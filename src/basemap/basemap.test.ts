@@ -4,6 +4,8 @@ import type { BasemapStatus } from './basemap';
 // basemap.ts imports MapLibre, which needs a browser. The status logic and the road query are tested here, against a stand-in
 // map that records its event handlers and answers querySourceFeatures from a list the test sets.
 const tileFeatures = vi.hoisted(() => ({ list: [] as unknown[], calls: [] as unknown[][] }));
+// The style's layers the stand-in map reports, and the visibility changes it was asked to make.
+const styleLayers = vi.hoisted(() => ({ list: [] as { id: string; 'source-layer'?: string }[], visibility: [] as [string, string, unknown][] }));
 vi.mock('maplibre-gl', () => ({
   NavigationControl: class {},
   Map: class {
@@ -21,6 +23,12 @@ vi.mock('maplibre-gl', () => ({
     }
     setFilter() {}
     setPaintProperty() {}
+    getStyle() {
+      return { layers: styleLayers.list, sources: {} };
+    }
+    setLayoutProperty(...args: [string, string, unknown]) {
+      styleLayers.visibility.push(args);
+    }
     isStyleLoaded() {
       return true;
     }
@@ -191,6 +199,43 @@ describe('road lines from the map tiles', () => {
     const { roadLines } = basemap;
     expect(roadLines(BOUNDS)).toEqual([inside]);
     expect(tileFeatures.calls).toEqual([['openmaptiles', { sourceLayer: 'transportation' }]]);
+  });
+});
+
+// AC-103: point-of-interest layers are hidden once the style has loaded.
+describe('point-of-interest layers', () => {
+  const load = () => {
+    styleLayers.visibility.length = 0;
+    const basemap = createBasemap({ clientWidth: 0 } as unknown as HTMLElement);
+    (basemap.map as unknown as { handlers: Map<string, () => void> }).handlers.get('load')?.();
+  };
+
+  it('AC-103 hides every layer whose source layer is poi and leaves street names, transit lines and the zone outline', () => {
+    styleLayers.list = [
+      { id: 'background' },
+      { id: 'poi_r20', 'source-layer': 'poi' },
+      { id: 'poi_r7', 'source-layer': 'poi' },
+      { id: 'poi_transit', 'source-layer': 'poi' },
+      { id: 'highway-name-major', 'source-layer': 'transportation_name' },
+      { id: 'railway-transit', 'source-layer': 'transportation' },
+      { id: 'zone-outline' },
+    ];
+    load();
+    expect(styleLayers.visibility).toEqual([
+      ['poi_r20', 'visibility', 'none'],
+      ['poi_r7', 'visibility', 'none'],
+      ['poi_transit', 'visibility', 'none'],
+    ]);
+  });
+
+  it('AC-103 changes nothing when the style has no poi layer, and waits for the style to load', () => {
+    styleLayers.list = [{ id: 'highway-name-major', 'source-layer': 'transportation_name' }];
+    load();
+    expect(styleLayers.visibility).toEqual([]);
+    styleLayers.list = [{ id: 'poi_r1', 'source-layer': 'poi' }];
+    styleLayers.visibility.length = 0;
+    createBasemap({ clientWidth: 0 } as unknown as HTMLElement);
+    expect(styleLayers.visibility).toEqual([]);
   });
 });
 
