@@ -1,6 +1,6 @@
 # Specification
 
-What the tool does, for whom, and the acceptance criteria that define "done" for the first release, the second release ("Live rules and break-proofing") and the third release (presentation polish), with later work listed briefly.
+What the tool does, for whom, and the acceptance criteria that define "done" for the first release, the second release ("Live rules and break-proofing") and the third release (presentation polish) and the fourth release ("Making the rules visible"), with later work listed briefly.
 
 Last updated: 2026-12-05. Decisions behind the calls made here are recorded in [DECISIONS.md](DECISIONS.md).
 
@@ -109,6 +109,14 @@ Changes J2 to J5 only in how failures behave.
 2. A map tile fails to load after the map has appeared. The map stays usable.
 3. The computation reports an error. The road rows stay editable so the developer can correct the input.
 4. On a phone, the legend does not cover the map credits, and a tall tower is fully in view after the camera frames the results.
+
+### J12. See what the rules change
+Starts from J4, with results shown. Changes J3 step 2 and J5 step 1 by adding a slider.
+1. Under the "What you can build" headline, the developer reads what a wider road would allow, for example, for an office on plot P1 on an 8 m road, "On a 12 m road: up to 16,000 m² (now 5,000 m²)." No such line appears when widening the road would change nothing.
+2. Below it, they read what the other building type would allow on the same plot and roads, and why the result differs or stays the same.
+3. They drag the slider beside a road's width box. The box, the results and both lines follow. Marks on the slider at 10 m and 12 m show where the tower and office rules change.
+4. On the map, the ground the selected design leaves uncovered is shaded as open space, with its own legend entry.
+5. A design that cannot be built shows dashes in the comparison table instead of zeros, with its Fail reason.
 
 ## 4. Acceptance criteria (M1)
 
@@ -276,6 +284,47 @@ The third release is presentation polish: the rules, envelope, designs and share
 - AC-105 Given computed results, When a road-width change leaves the tallest design's height 3 m or more away from its height at the last camera framing (closing the plot, loading an example, opening a shared link, "Recentre on plot", or a previous reframe), Then the camera reframes the plot 0.8 s after the last road-width change; a road-width change that leaves the height under 3 m from that framed height does not reframe, and dragging a plot vertex never triggers a reframe by itself (but a later road-width change after a drag that moved the height by 3 m or more does reframe).
 - AC-106 Given the map has finished its first load, When 5 or more tile requests fail within 10 s, Then the non-blocking notice "Some map tiles failed to load. Check your connection." is shown and the map stays interactive, and the notice is hidden at the next moment the map is idle with no new failures; because failed tiles are not retried automatically, that moment comes after the map redraws (for example after a pan or zoom), so the notice can stay visible until the user moves the map; a single failure shows no notice (as AC-87).
 
+## 4d. Acceptance criteria (fourth release)
+
+The fourth release makes the effect of the rules visible: what a wider road or the other building type would allow, a road-width slider, and the open space on the map. The rules, the designs and the shared-link format are unchanged, and every criterion in sections 4, 4b and 4c keeps holding. "Allowed floor area" means the headline value defined in AC-94. "The widest road" is the road that governs the height plane (S5) and the office floor-area condition (AC-45). Figures are shown as whole m² with thousands separators, as in the summary table. Worked examples use plot P1 (section 4) or the examples in J9; figures quoted from the examples are illustrations from the current rules engine, and the criteria are defined by the rule stated, not by those figures.
+
+### Results summary edge cases (J4)
+
+- AC-107 Given computed results where a design has no floors (its regime has no buildable area, AC-25, or no 400 m² floor fits, AC-84), When the "What you can build" table is shown, Then that design's column shows "–" (en dash) for Floor area, its share of the allowed floor area, Floors, Height and Footprint instead of 0 values, its Result still reads "Fail" followed by the reason, and the other design's column and the headline are unchanged (the "Corner plot" example shows "–" in the Design B column for both building types).
+
+### Rule details (J10)
+
+- AC-108 Given a rule "Details" disclosure the user has opened, When a share link for a different plot is opened in the same browser tab (the address changes without a full page load), Then every rule Details disclosure is closed when the new plot's results are shown, as it already is after clearing the plot, cancelling or closing a drawing, and loading an example.
+- AC-109 Given each of the three examples, each building type, and the widest road set to 7, 8, 10 and 12 m in turn, When results are computed, Then every rule row shows its short title and plain-language sentence (AC-98) and, where a cap is the binding limit, the headline reason line (AC-94) and the "Floor-area cap" caption (AC-102) name the limit, and no rule row or limit name shows the rules engine's raw line text in their place; this is checked by an automated test against the real rules engine output, so a change in the engine's wording fails a test.
+
+### Road-width slider (J3, J5)
+
+- AC-110 Given a road row with a road edge, When it is shown, Then a range slider sits beside its typed width box (the box stays), with minimum 3 m, maximum 30 m and step 0.5 m, and the slider shows visible marks labelled "10 m · tower" at 10 m and "12 m · office over 5,000 m²" at 12 m.
+- AC-111 Given a road row, When the user moves its slider, Then the width box shows the slider value (for example "10.5" or "12"), and the results, the summary, the what-if lines and the page address update as for a typed width (AC-37, AC-76), without a reload.
+- AC-112 Given a road row, When the user types a valid width between 3 and 30 m in the box, Then the slider moves to that value (to the nearest 0.5 m step), and keyboard focus and the caret position stay in the box while typing.
+- AC-113 Given a road row, When the user types a width outside 3 to 30 m that AC-10 accepts (for example 2 or 40), Then the results use the typed width and the slider sits at its nearest end (3 or 30 m) without changing the box; When the user types a width that AC-10 rejects, Then the AC-10 message is shown, the previous results are kept and the slider stays at the previous valid width.
+- AC-114 Given a road row's slider, When it is reached with the Tab key, Then it has an accessible name that names its road edge with the same label the road row uses, and the arrow keys change the width by 0.5 m with the same effect as AC-111.
+- AC-115 Given a viewport 390 × 844 pixels, When a plot with two road edges is shown, Then each road row's width box and slider are both visible and operable without horizontal scrolling of the page or panel.
+
+### What-if lines (J4, J6)
+
+- AC-116 Given computed results whose widest road is narrower than 12 m, When the summary is shown, Then for each candidate width c in 10 m and 12 m that is wider than the widest road, the tool computes the results with only the widest road's width set to c, and shows the line "On a {c} m road: up to {X} m² (now {Y} m²)." when the allowed floor area X at width c is greater than the allowed floor area at the next narrower width considered (the current width for the first candidate, 10 m for the 12 m candidate), where Y is the current allowed floor area (an office on plot P1 on an 8 m road shows "On a 12 m road: up to 16,000 m² (now 5,000 m²)." and no 10 m line for floor area).
+- AC-117 Given computed results with a design whose Result is "Fail" and whose widest road is narrower than 10 m, When the results computed with only the widest road's width set to 10 m show that design as "Pass" and AC-116 shows no 10 m line, Then the summary shows the line "On a 10 m road: Design {D} would pass, with {F} m²." where F is that design's total floor area at 10 m (the "Narrow road" example as a condominium shows a 10 m line for Design B and no 12 m line).
+- AC-118 Given computed results, When the widest road is 12 m or wider, or no candidate width meets AC-116 or AC-117, Then no road what-if line is shown; at most one line per candidate width is shown, the 10 m line first.
+- AC-119 Given computed results, When the summary is shown, Then it also shows one type-difference line computed for the other building type with the same plot, road edges and widths; When the other type's allowed floor area differs from the current one, Then the line reads "As {an office | a condominium}: up to {X} m² ({+|−}{difference} m²): {reason}." with reason "an office on a road under 12 m is capped at 5,000 m²" when the other type is Office and "a condominium has no 5,000 m² cap on a road under 12 m" when it is Condominium (the "Narrow road" example as a condominium names the office cap).
+- AC-120 Given equal allowed floor areas for both types, When the design whose total floor area differs most between the two types (Design A on a tie) differs by at least 1% of the allowed floor area, Then the line reads "As {an office | a condominium}: Design {D} up to {F} m² ({+|−}{difference} m²): the open-space minimum is {10 | 30}% of the plot instead of {30 | 10}%." with the other type's percentage first.
+- AC-121 Given equal allowed floor areas for both types, When no design has floors under either type, Then the line reads "As {an office | a condominium}: the same here, because no design can be built on this plot."; When every design's total floor area is equal under both types, Then it reads "As …: the same here, because {why}."; When the largest difference is above 0 but under 1% of the allowed floor area, Then it reads "As …: nearly the same here, because {why}."; where D is the design chosen as in AC-120 and {why} is, in this order: the AC-102 limit phrase (for example "a mid-rise building must stay under 10,000 m²") when the "Floor-area cap" step is binding for design D under the other type; otherwise "the {s} m setbacks already leave about {p}% of the plot open" when design D's ground floor as an office equals its regime's setback inset within 1 m²; otherwise "Design {D} already leaves about {p}% of the plot open"; with s the regime setback (3 m for Design A, 6 m for Design B) and p the whole-percent share of the plot not covered by design D's ground floor as an office (the "Regular plot" example as a condominium, where Design A is 9,926 m² and as an office 9,996 m², reads "As an office: nearly the same here, because a mid-rise building must stay under 10,000 m²."; the "Corner plot" example reads "the same here").
+- AC-122 Given any what-if line, When the user then makes the change it describes (sets the widest road to that width, or switches building type), Then the summary shows exactly the allowed floor area, design floor area and Result the line stated, because the what-if values come from the same rules engine with only the road width or the building type changed.
+- AC-123 Given computed results, When the plot, a road width or the building type changes, Then the what-if lines show values for the new input within 1 s after the last change and never show values for an earlier input after that, typing in a road-width box keeps focus there (AC-97), the AC-38 and AC-92 bound of under 100 ms still holds for the main computation, and each what-if computation for a 50-vertex plot also finishes in under 100 ms.
+
+### Open space on the map (J4)
+
+- AC-124 Given computed results and a selected design with floors, When the 3D view is shown, Then the plot ground not covered by that design's ground floor (the plot minus the ground-floor footprint) is drawn flat at ground level in a muted warm stone colour, below the building and envelope and above the base map.
+- AC-125 Given the open-space area drawn in AC-124, When its area is measured, Then it equals the selected design's open-space figure in its checklist within 1 m², and switching between Design A and Design B, or editing the plot, road or building type, redraws it for the selected design without a reload.
+- AC-126 Given a plot being drawn or edited into an incomplete or invalid state, or no road edge with a width, or a selected design with no floors, When the 3D view is shown, Then no open-space area is drawn.
+- AC-127 Given an open-space area is drawn, When the legend is shown, Then it has the entry "Open space (ground left uncovered)" with a swatch in the same colour, and the legend still meets AC-90.
+- AC-128 OPTIONAL (stretch) Given an open-space area is drawn, When the 3D view is shown, Then the permeable share of that ground (the design's permeable area figure, within 1 m²) is shaded green inside it, with its own legend entry "Permeable ground".
+
 ## 5. Assumptions and simplifications
 
 These are deliberate calls, visible in the tool where relevant. Reasons are in [DECISIONS.md](DECISIONS.md).
@@ -294,6 +343,10 @@ These are deliberate calls, visible in the tool where relevant. Reasons are in [
 - S12. Office designs use the same 3.0 m floor-to-floor height as condominiums (S7). Real offices are usually taller per floor, so office floor counts and heights are optimistic.
 - S13. The suggested road edge (AC-60) comes from road lines in the map tiles, which are road centrelines and may be missing or misplaced. It is a convenience, not a legal determination; the user confirms it by typing the width.
 - S14. A shared link contains the plot's coordinates in plain form. Anyone who has the link can see where the plot is.
+- S15. The road what-if lines (AC-116, AC-117) change only the widest road's width and only to 10 m or 12 m, the two widths at which a rule changes (tower access and the office 5,000 m² condition); for a corner plot the other road keeps its width. Wider thresholds (the 18 m tower condition above 30,000 m²) are not offered.
+- S16. The type-difference line (AC-119 to AC-121) compares the allowed floor area headline first and, only when that is equal, each design's total floor area. It does not compare Pass or Fail, heights or footprints, and the 1% threshold is measured against the allowed floor area.
+- S17. The open space drawn on the map (AC-124) is ground level only, matching how open space is counted (S3). It shows where the uncovered ground is, not a landscape design.
+- S18. The slider covers 3 to 30 m because it spans every rule threshold (6 m building-line band, 10, 12, 18 and 20 m) at a usable drag resolution; any width AC-10 accepts can still be typed.
 
 ## 6. Later milestones
 
@@ -315,6 +368,9 @@ Not scheduled; listed so the scope above stays honest.
 - CAD or DWG export.
 - User accounts or saving plots on a server. Sharing is by link only (AC-76).
 - Filling in the road width from map data (the legal width is not in the map data; ADR-0005).
+- Developer economics: sellable area, unit counts and parking.
+- Drawing the height plane as a separate wedge in the 3D view (the envelope already shows its effect, AC-23).
+- A street-level camera or walk-through view.
 
 ## 8. Open questions
 
@@ -331,3 +387,5 @@ Not scheduled; listed so the scope above stays honest.
 - Q11. How are Thai land units rounded? **Assumed:** to whole square wah before splitting into rai and ngan (AC-68).
 - Q12. Should a link to an invalid plot open the plot with the usual rejection message, or fall back? **Assumed:** fall back to the empty start state (AC-80); a link is only shared from a valid state, so an invalid one is damaged.
 - Q13. Is a "Copy link" control wanted, or only the address bar? **Assumed:** a "Copy link" control (AC-78), because copying from the address bar is easy to miss.
+- Q14. The allowed floor area headline never depends on road width for a condominium, so a floor-area road line could only ever appear for an office. Should a condominium on a road under 10 m still get a road line? **Assumed:** yes, as a "would pass" line when widening to 10 m turns a failing design into a pass (AC-117), because that is the tower-access rule the 10 m slider mark points to.
+- Q15. How large must a type difference be to report a number? **Assumed:** at least 1% of the allowed floor area (AC-120). On the "Regular plot" example the Design A difference is 70 m², under 1%, so it reads "nearly the same" and names the mid-rise 10,000 m² limit, which is what actually holds both types' Design A below 10,000 m² there (AC-121).
