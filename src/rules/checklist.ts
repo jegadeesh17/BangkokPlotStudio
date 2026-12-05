@@ -32,6 +32,11 @@ const TOL = 0.01;
 const fmt = (n: number, digits = 0): string =>
   n.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
 
+/** A line's `pass` and, only when it fails, its `reason` (a passing line carries no `reason` key at all). */
+function verdict(pass: boolean, reason: string): Pick<CheckLine, 'pass' | 'reason'> {
+  return pass ? { pass } : { pass, reason };
+}
+
 function minDistanceToEdge(shape: Shape, a: XY, b: XY): number {
   let best = Infinity;
   for (const ring of shape) {
@@ -83,14 +88,12 @@ export function buildDesign(ctx: PlanContext, env: EnvelopeGeometry, draft: Desi
     label: `Buildable area after setbacks (a floor needs at least ${MIN_FLOOR_PLATE_M2} m²)`,
     required: { comparator: '>=', value: MIN_FLOOR_PLATE_M2, unit: 'm2' },
     achieved: { value: groundArea, unit: 'm2' },
-    pass: env.buildable && floors.length > 0,
-    ...(env.buildable && floors.length > 0
-      ? {}
-      : {
-          reason: env.buildable
-            ? `No floor of at least ${MIN_FLOOR_PLATE_M2} m² fits: ${fmt(groundArea)} m² is left after the setbacks.`
-            : 'No buildable area: the setbacks leave nothing to build on.',
-        }),
+    ...verdict(
+      env.buildable && floors.length > 0,
+      env.buildable
+        ? `No floor of at least ${MIN_FLOOR_PLATE_M2} m² fits: ${fmt(groundArea)} m² is left after the setbacks.`
+        : 'No buildable area: the setbacks leave nothing to build on.',
+    ),
   });
 
   const tower = accessLine(ctx, totalFloorAreaM2);
@@ -114,8 +117,7 @@ export function buildDesign(ctx: PlanContext, env: EnvelopeGeometry, draft: Desi
       label: `Setback from the plot boundary (${isA ? 'mid-rise' : 'tower'})`,
       required: { comparator: '>=', value: setbackM, unit: 'm' },
       achieved: { value: plain, unit: 'm' },
-      pass: plain >= setbackM - TOL,
-      ...(plain >= setbackM - TOL ? {} : { reason: `Footprint is ${fmt(plain, 2)} m from a boundary; ${setbackM} m is required.` }),
+      ...verdict(plain >= setbackM - TOL, `Footprint is ${fmt(plain, 2)} m from a boundary; ${setbackM} m is required.`),
     });
   }
 
@@ -128,8 +130,7 @@ export function buildDesign(ctx: PlanContext, env: EnvelopeGeometry, draft: Desi
       label: `Road building line, edge ${road.edgeIndex + 1} (${fmt(road.widthM, road.widthM % 1 === 0 ? 0 : 1)} m road; larger of building line and setback)`,
       required: { comparator: '>=', value: required, unit: 'm' },
       achieved: { value: achieved, unit: 'm' },
-      pass: achieved >= required - TOL,
-      ...(achieved >= required - TOL ? {} : { reason: `Footprint is ${fmt(achieved, 2)} m from the road edge; ${fmt(required, 2)} m is required.` }),
+      ...verdict(achieved >= required - TOL, `Footprint is ${fmt(achieved, 2)} m from the road edge; ${fmt(required, 2)} m is required.`),
     });
   }
 
@@ -139,8 +140,7 @@ export function buildDesign(ctx: PlanContext, env: EnvelopeGeometry, draft: Desi
     label: 'Margin under the height limit (2 × distance to the far side of the road)',
     required: { comparator: '>=', value: 0, unit: 'm' },
     achieved: { value: margin, unit: 'm' },
-    pass: margin >= -TOL,
-    ...(margin >= -TOL ? {} : { reason: `A floor rises ${fmt(-margin, 2)} m above the height limit.` }),
+    ...verdict(margin >= -TOL, `A floor rises ${fmt(-margin, 2)} m above the height limit.`),
   });
 
   if (isA) {
@@ -150,16 +150,14 @@ export function buildDesign(ctx: PlanContext, env: EnvelopeGeometry, draft: Desi
         label: 'Height under 23 m',
         required: { comparator: '<', value: A_MAX_HEIGHT_M, unit: 'm' },
         achieved: { value: heightM, unit: 'm' },
-        pass: heightM < A_MAX_HEIGHT_M,
-        ...(heightM < A_MAX_HEIGHT_M ? {} : { reason: `Height is ${heightM} m.` }),
+        ...verdict(heightM < A_MAX_HEIGHT_M, `Height is ${heightM} m.`),
       },
       {
         ruleId: 'mid-rise',
         label: 'Total floor area under 10,000 m²',
         required: { comparator: '<', value: A_MAX_FLOOR_AREA_M2, unit: 'm2' },
         achieved: { value: totalFloorAreaM2, unit: 'm2' },
-        pass: totalFloorAreaM2 < A_MAX_FLOOR_AREA_M2,
-        ...(totalFloorAreaM2 < A_MAX_FLOOR_AREA_M2 ? {} : { reason: `Total floor area is ${fmt(totalFloorAreaM2)} m².` }),
+        ...verdict(totalFloorAreaM2 < A_MAX_FLOOR_AREA_M2, `Total floor area is ${fmt(totalFloorAreaM2)} m².`),
       },
     );
   } else {
@@ -169,8 +167,7 @@ export function buildDesign(ctx: PlanContext, env: EnvelopeGeometry, draft: Desi
       label: 'Total floor area within the tower limit',
       required: { comparator: '<=', value: limit, unit: 'm2' },
       achieved: { value: totalFloorAreaM2, unit: 'm2' },
-      pass: totalFloorAreaM2 <= limit,
-      ...(totalFloorAreaM2 <= limit ? {} : { reason: `Total floor area is ${fmt(totalFloorAreaM2)} m².` }),
+      ...verdict(totalFloorAreaM2 <= limit, `Total floor area is ${fmt(totalFloorAreaM2)} m².`),
     });
     checklist.push(tower);
   }
@@ -181,8 +178,7 @@ export function buildDesign(ctx: PlanContext, env: EnvelopeGeometry, draft: Desi
     label: 'Floor area ratio (total floor area at most 8 × plot area)',
     required: { comparator: '<=', value: farLimit, unit: 'm2' },
     achieved: { value: totalFloorAreaM2, unit: 'm2' },
-    pass: totalFloorAreaM2 <= floorAreaLimit(farLimit),
-    ...(totalFloorAreaM2 <= floorAreaLimit(farLimit) ? {} : { reason: `Total floor area is ${fmt(totalFloorAreaM2)} m².` }),
+    ...verdict(totalFloorAreaM2 <= floorAreaLimit(farLimit), `Total floor area is ${fmt(totalFloorAreaM2)} m².`),
   });
 
   const officeLine = officeFloorAreaLine(ctx, totalFloorAreaM2);
@@ -195,8 +191,7 @@ export function buildDesign(ctx: PlanContext, env: EnvelopeGeometry, draft: Desi
     label: `Open space (larger of ${sitePercent}% of the plot and ${Math.round(OPEN_SPACE_FLOOR_RATIO * 100)}% of the floor area)`,
     required: { comparator: '>=', value: requiredOpen, unit: 'm2' },
     achieved: { value: openSpaceM2, unit: 'm2' },
-    pass: openSpaceM2 >= requiredOpen - 1e-6,
-    ...(openSpaceM2 >= requiredOpen - 1e-6 ? {} : { reason: `Only ${fmt(openSpaceM2)} m² of the plot is uncovered.` }),
+    ...verdict(openSpaceM2 >= requiredOpen - 1e-6, `Only ${fmt(openSpaceM2)} m² of the plot is uncovered.`),
   });
   checklist.push({
     ruleId: 'open-space-definition',
@@ -211,8 +206,7 @@ export function buildDesign(ctx: PlanContext, env: EnvelopeGeometry, draft: Desi
     label: 'Permeable share of open space (assumes half the open space is planted ground)',
     required: { comparator: '>=', value: PERMEABLE_SHARE * 100, unit: 'percent' },
     achieved: { value: permeableShare, unit: 'percent' },
-    pass: permeableShare >= PERMEABLE_SHARE * 100 - 1e-9,
-    ...(permeableShare >= PERMEABLE_SHARE * 100 - 1e-9 ? {} : { reason: 'No open space is left to plant.' }),
+    ...verdict(permeableShare >= PERMEABLE_SHARE * 100 - 1e-9, 'No open space is left to plant.'),
   });
 
   return assemble(draft, plane, { totalFloorAreaM2, footprintAreaM2, openSpaceM2, permeableM2, heightM, checklist, openSpaceGround });
@@ -230,14 +224,12 @@ function officeFloorAreaLine(ctx: PlanContext, totalFloorAreaM2: number): CheckL
   if (w >= rule.minRoadM) {
     return { ruleId: 'office-floor-area', label, required: { comparator: '>=', value: rule.minRoadM, unit: 'm' }, achieved: { value: w, unit: 'm' }, pass: true };
   }
-  const pass = totalFloorAreaM2 <= rule.aboveM2;
   return {
     ruleId: 'office-floor-area',
     label,
     required: { comparator: '<=', value: rule.aboveM2, unit: 'm2' },
     achieved: { value: totalFloorAreaM2, unit: 'm2' },
-    pass,
-    ...(pass ? {} : { reason: `Total floor area is ${fmt(totalFloorAreaM2)} m².` }),
+    ...verdict(totalFloorAreaM2 <= rule.aboveM2, `Total floor area is ${fmt(totalFloorAreaM2)} m².`),
   };
 }
 
