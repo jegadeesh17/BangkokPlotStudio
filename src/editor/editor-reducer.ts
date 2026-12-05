@@ -35,7 +35,10 @@ export type EditorEvent =
   | { type: 'closePlot' }
   | { type: 'cancelDrawing' }
   | { type: 'moveVertex'; index: number; point: LngLat }
+  /** A click on a plot edge: marks it as a road, confirms a suggested road (AC-104), or removes a confirmed road. */
   | { type: 'toggleRoadEdge'; index: number }
+  /** The road row's Remove control: removes the road on that edge, suggested or not. */
+  | { type: 'removeRoadEdge'; index: number }
   | { type: 'setRoadWidthText'; edgeIndex: number; text: string }
   | { type: 'clearPlot' }
   /** Replaces the whole plot with a closed one, for example an example plot. Ignored when the plot or roads are not valid. */
@@ -97,7 +100,13 @@ export function editorReducer(state: EditorState, event: EditorEvent): EditorSta
 
     case 'toggleRoadEdge': {
       if (!state.closed || event.index < 0 || event.index >= state.vertices.length) return state;
-      if (state.roads.some((r) => r.edgeIndex === event.index)) {
+      const existing = state.roads.find((r) => r.edgeIndex === event.index);
+      if (existing) {
+        // Clicking the suggested edge says "yes, this one": it stays a road and only loses its label (AC-104).
+        // The road row's Remove control is how a wrong suggestion is rejected.
+        if (existing.suggested) {
+          return { ...state, roads: state.roads.map((r) => (r === existing ? { ...r, suggested: false } : r)), notice: null };
+        }
         return { ...state, roads: state.roads.filter((r) => r.edgeIndex !== event.index), notice: null };
       }
       // Clicking another edge while a suggestion is unconfirmed swaps the suggestion for the clicked edge.
@@ -111,6 +120,11 @@ export function editorReducer(state: EditorState, event: EditorEvent): EditorSta
       }
       const road: RoadState = { edgeIndex: event.index, widthM: null, text: '', error: null, suggested: false };
       return { ...state, roads: [...state.roads, road], notice: null };
+    }
+
+    case 'removeRoadEdge': {
+      if (!state.roads.some((r) => r.edgeIndex === event.index)) return state;
+      return { ...state, roads: state.roads.filter((r) => r.edgeIndex !== event.index), notice: null };
     }
 
     case 'setRoadWidthText': {

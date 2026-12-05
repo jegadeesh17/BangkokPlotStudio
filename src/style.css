@@ -953,6 +953,18 @@ summary:focus-visible {
   font-weight: var(--weight-regular);
 }
 
+/* Tiles keep failing after the map has loaded: a notice in the top-left corner, clear of the zoom controls and the panel */
+.map-status.warning {
+  left: var(--space-3);
+  transform: none;
+  max-width: calc(100% - var(--space-6) * 3);
+  background: var(--warn-bg);
+  border: 1px solid var(--warn);
+  color: var(--warn);
+  line-height: var(--leading-tight);
+  pointer-events: none;
+}
+
 /* Legend over the map */
 .legend {
   position: absolute;

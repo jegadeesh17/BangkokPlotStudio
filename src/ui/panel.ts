@@ -120,7 +120,7 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
       const example = findExample(button.dataset.example ?? '');
       if (example) options.onLoadExample(example);
     } else if (action === 'copy-link') void copyLink(button);
-    else if (action === 'remove-road') dispatch({ type: 'toggleRoadEdge', index: Number(button.dataset.edge) });
+    else if (action === 'remove-road') dispatch({ type: 'removeRoadEdge', index: Number(button.dataset.edge) });
   });
   // Tabs: arrow keys move between them and select as they go; Home and End jump to the first and last.
   root.addEventListener('keydown', (event) => {

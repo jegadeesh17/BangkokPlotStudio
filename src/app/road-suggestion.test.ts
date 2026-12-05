@@ -175,7 +175,7 @@ describe('watching for the plot to close', () => {
     draw(store);
     store.dispatch({ type: 'closePlot' });
     expect(source).toHaveBeenCalledTimes(1);
-    store.dispatch({ type: 'toggleRoadEdge', index: 0 });
+    store.dispatch({ type: 'removeRoadEdge', index: 0 });
     expect(store.getState().editor.roads).toEqual([]);
     store.dispatch({ type: 'moveVertex', index: 0, point: [PLOT[0][0] - 1e-5, PLOT[0][1]] });
     store.dispatch({ type: 'showDesign', regime: 'B' });

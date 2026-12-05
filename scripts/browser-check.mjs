@@ -20,6 +20,7 @@ const SHOT_DESIGN_B = join(SHOT_DIR, 'plot-studio-design-b.png');
 const SHOT_HEIGHT_PLANE = join(SHOT_DIR, 'plot-studio-height-plane.png');
 const SHOT_SETBACKS = join(SHOT_DIR, 'plot-studio-setbacks.png');
 const SHOT_SUMMARY = join(SHOT_DIR, 'plot-studio-summary.png');
+const SHOT_TILE_NOTICE = join(SHOT_DIR, 'plot-studio-tile-notice.png');
 // Plot P1 is centred here, a spot inside the zone that has real buildings under it.
 const CENTRE = [100.5635, 13.7295];
 // The map opens on the centroid of the ย.10-7 outline, read from the same file the app draws it from.
@@ -138,9 +139,10 @@ async function serveFromNode(route) {
   await route.fulfill(entry);
 }
 
-// Closing a plot now suggests a road edge from the live map, and clicking the suggested edge removes it. A setup step that
-// chooses edge N with a dispatched toggleRoadEdge would then sometimes remove its own road, so a dispatched toggle on an edge
-// that is already the suggested one does nothing here (typing its width confirms it). Real mouse clicks do not go through this.
+// Closing a plot now suggests a road edge from the live map. A setup step that chooses edge N with a dispatched toggleRoadEdge
+// would then only confirm the suggestion (AC-104) and leave the road row in the suggested state its later steps do not expect,
+// so a dispatched toggle on an edge that is already the suggested one does nothing here (typing its width confirms it). Real
+// mouse clicks do not go through this.
 async function keepSuggestedEdges(page) {
   await page.evaluate(() => {
     const hook = window.__plotStudio;
@@ -517,6 +519,29 @@ async function checkRoadSuggestion(browser) {
   await page.evaluate(({ point }) => window.__plotStudio.dispatch({ type: 'moveVertex', index: 3, point: [point[0] + 1e-6, point[1]] }), { point: found.points[3] });
   check(JSON.stringify(await roads()) === JSON.stringify(suggested), 'dragging a corner keeps the suggestion as it was (AC-65)');
 
+  // AC-104: clicking the suggested edge on the map confirms it. The label goes, the road row stays, and the width box stays empty.
+  await cameraSettled(page);
+  const suggestedEdge = suggested[0].edgeIndex;
+  const edgeMiddle = await page.evaluate((index) => {
+    const { map, vertices } = window.__plotStudio;
+    const ring = vertices();
+    const [a, b] = [ring[index], ring[(index + 1) % ring.length]];
+    const p = map.project([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
+    return [p.x, p.y];
+  }, suggestedEdge);
+  const mapBox = await page.locator('#map').boundingBox();
+  await page.mouse.move(mapBox.x + edgeMiddle[0], mapBox.y + edgeMiddle[1]);
+  await page.waitForTimeout(300);
+  await page.mouse.click(mapBox.x + edgeMiddle[0], mapBox.y + edgeMiddle[1]);
+  await page.waitForFunction(() => window.__plotStudio.roads().every((r) => !r.suggested), null, { timeout: 5_000 }).catch(() => {});
+  const kept = await roads();
+  check(
+    kept.length === 1 && kept[0].edgeIndex === suggestedEdge && kept[0].suggested === false && kept[0].widthM === null,
+    `clicking the suggested edge keeps it as a road without its label and with no width (${JSON.stringify(kept)}) (AC-104)`,
+  );
+  check(!(await page.locator('.road-row .tag.suggested').isVisible()) && (await page.locator('.road-row').count()) === 1, 'the "Suggested" label is gone and the road row is still there after the click (AC-104)');
+  check((await page.locator('.road-row input').inputValue()) === '' && (await page.locator('.design').count()) === 0, 'the road-width box stays empty and no designs appear until a width is typed (AC-104)');
+
   // Typing the width confirms it: the label goes, and the designs appear.
   await page.fill('.road-row input', '12');
   await page.waitForSelector('.design', { state: 'attached', timeout: 10_000 });
@@ -532,6 +557,15 @@ async function checkRoadSuggestion(browser) {
   await page.evaluate((index) => window.__plotStudio.dispatch({ type: 'toggleRoadEdge', index }), other);
   const replaced = await roads();
   check(again.length === 1 && replaced.length === 1 && replaced[0].edgeIndex === other && replaced[0].suggested === false, 'choosing another edge replaces the suggestion and drops its label (AC-62)');
+
+  // AC-104: the road row's Remove control still removes a suggested edge in one step.
+  await page.evaluate(() => window.__plotStudio.dispatch({ type: 'clearPlot' }));
+  await close();
+  const proposed = await roads();
+  check(proposed.length === 1 && proposed[0].suggested === true, 'a plot closed again gets a suggested edge to remove (AC-60)');
+  await page.click('.road-row [data-action="remove-road"]');
+  await page.waitForFunction(() => window.__plotStudio.roads().length === 0, null, { timeout: 5_000 }).catch(() => {});
+  check((await roads()).length === 0 && (await page.locator('.road-row').count()) === 0, 'the Remove control removes a suggested road edge (AC-104)');
   await page.context().close();
 }
 
@@ -980,6 +1014,71 @@ async function checkTileFailureAfterLoad(browser) {
   await page.context().close();
 }
 
+// AC-106: once the map has loaded, 5 or more failed tile requests within 10 s show the non-blocking notice, which does not cover
+// the panel or the map controls and leaves the map usable; it goes away at the next idle with no new failure. The aborted
+// requests are the only console messages this step allows, matched by their own URLs.
+async function checkTileFailureNotice(browser) {
+  const page = await openApp(browser, { width: 1440, height: 900 });
+  await page.waitForSelector('.map-status.loading', { state: 'hidden', timeout: 30_000 });
+  const notice = page.locator('.map-status.warning');
+  check(!(await notice.isVisible()), 'no tile notice after a clean first load (AC-106)');
+
+  let armed = false;
+  const abortedUrls = new Set();
+  expectConsoleError((_text, url) => abortedUrls.has(url));
+  await page.context().route(/^https:\/\/tiles\.openfreemap\.org\/.*\.pbf/, (route) => {
+    if (!armed) return route.fallback();
+    abortedUrls.add(route.request().url());
+    return route.abort();
+  });
+  armed = true;
+  // A view the map has not loaded yet, so it has to ask for tiles, all of which fail.
+  await page.evaluate(() => window.__plotStudio.map.jumpTo({ center: [100.66, 13.8], zoom: 15.3 }));
+  await notice.waitFor({ state: 'visible', timeout: 30_000 }).catch(() => {});
+  check(abortedUrls.size >= 5, `at least 5 tile requests were aborted after the first load (${abortedUrls.size}) (AC-106)`);
+  check(await notice.isVisible(), 'the tile notice shows once 5 tile requests have failed (AC-106)');
+  check((await notice.innerText()).trim() === 'Some map tiles failed to load. Check your connection.', 'the notice reads "Some map tiles failed to load. Check your connection." (AC-106)');
+  check((await notice.getAttribute('role')) === 'status', 'the notice is a role="status" message, not an alert (AC-106)');
+  check(!(await page.locator('.map-status.failed').isVisible()), 'the full-screen map failure notice stays hidden (AC-106, AC-87)');
+
+  // Non-blocking: clear of the panel and the zoom controls, and the map still zooms.
+  const noticeBox = await notice.boundingBox();
+  const panelBox = await page.locator('#panel').boundingBox();
+  const controlsBox = await page.locator('.maplibregl-ctrl-top-right').boundingBox();
+  check(!intersects(noticeBox, panelBox) && !intersects(noticeBox, controlsBox), 'the notice covers neither the panel nor the map controls at 1440 x 900 (AC-106)');
+  const box = await page.locator('#map').boundingBox();
+  const start = await camera(page);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, -400);
+  const zoomed = await eventually(() => camera(page), (c) => c.zoom > start.zoom + 0.2);
+  check(zoomed.zoom > start.zoom + 0.2, 'the map still zooms while the notice shows (AC-106)');
+  await page.screenshot({ path: SHOT_TILE_NOTICE });
+  console.log(`screenshot: ${SHOT_TILE_NOTICE}`);
+
+  // On a phone the notice also stays clear of the zoom controls.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(300);
+  const phoneNotice = await notice.boundingBox();
+  const phoneControls = await page.locator('.maplibregl-ctrl-top-right').boundingBox();
+  check(await notice.isVisible(), 'the notice is still shown at 390 x 844 (AC-106)');
+  check(phoneNotice !== null && phoneControls !== null && !intersects(phoneNotice, phoneControls) && phoneNotice.x >= 0 && phoneNotice.x + phoneNotice.width <= 390, 'the notice stays inside the screen and clear of the map controls at 390 x 844 (AC-106)');
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  // Recovery: tiles load again, and the next idle with no new failure hides the notice.
+  armed = false;
+  await page.evaluate(() => window.__plotStudio.map.jumpTo({ center: [100.62, 13.78], zoom: 15.3 }));
+  const cleared = await eventually(
+    async () => {
+      await settle(page);
+      return !(await notice.isVisible());
+    },
+    Boolean,
+    45_000,
+  );
+  check(cleared, 'the notice is hidden at the next idle once tiles load again (AC-106)');
+  await page.context().close();
+}
+
 // AC-88: when the engine throws, the road rows and Clear stay usable, and a valid width brings the results back. The throw is
 // forced once through the test hook, and that logged error is the only console message this step allows.
 async function checkEngineErrorRecovery(browser) {
@@ -1113,6 +1212,69 @@ async function checkTallTowerFraming(browser) {
     console.log(`screenshot: ${file}`);
     await page.context().close();
   }
+}
+
+// AC-105: on the "Regular plot" example, widening the road makes the tower taller by 3 m or more, and 0.8 s after the width stops
+// changing the camera reframes so the tower's top stays in the map. Dragging a plot corner afterwards leaves the camera alone.
+async function checkReframeAfterWidthChange(browser) {
+  const page = await openApp(browser, { width: 1440, height: 900 });
+  await page.locator('[data-example="regular"]').click();
+  await page.waitForSelector('.road-row input', { timeout: 10_000 });
+  await page.waitForSelector('.design', { state: 'attached', timeout: 10_000 });
+  await page.click('[data-action="show-B"]');
+  await page.waitForFunction(() => document.querySelector('#design-panel-B')?.hidden === false, null, { timeout: 5_000 });
+  await cameraSettled(page);
+  const tallest = () =>
+    page.evaluate(() => {
+      const heightOf = (id) => {
+        const dt = [...document.querySelectorAll(`#design-panel-${id} .facts dt`)].find((el) => el.textContent.trim() === 'Height');
+        return Number((dt?.nextElementSibling?.textContent ?? '').replace(/[^0-9.]/g, ''));
+      };
+      return Math.max(heightOf('A'), heightOf('B'));
+    });
+  const before = await tallest();
+  const cameraBefore = await camera(page);
+
+  await page.fill('.road-row input', '30');
+  const after = await eventually(tallest, (m) => Math.abs(m - before) >= 3, 10_000);
+  check(Math.abs(after - before) >= 3, `widening the road from 12 m to 30 m moves the tallest design from ${before} m to ${after} m, by 3 m or more (AC-105)`);
+  await page.waitForTimeout(1000);
+  const cameraAfter = await eventually(() => camera(page), (c) => Math.abs(c.zoom - cameraBefore.zoom) > 0.01 || Math.abs(c.lat - cameraBefore.lat) > 1e-6 || Math.abs(c.lng - cameraBefore.lng) > 1e-6, 5_000);
+  check(
+    Math.abs(cameraAfter.zoom - cameraBefore.zoom) > 0.01 || Math.abs(cameraAfter.lat - cameraBefore.lat) > 1e-6 || Math.abs(cameraAfter.lng - cameraBefore.lng) > 1e-6,
+    `the camera reframed after the road width settled (zoom ${cameraBefore.zoom.toFixed(2)} to ${cameraAfter.zoom.toFixed(2)}) (AC-105)`,
+  );
+  await cameraSettled(page);
+  await settle(page);
+  await page.evaluate(() => {
+    document.querySelector('.legend').style.visibility = 'hidden';
+  });
+  const mapBox = await page.locator('#map').boundingBox();
+  const clearRows = Math.round(mapBox.height * 0.05);
+  const seen = await eventually(
+    async () => ({ moving: await page.evaluate(() => window.__plotStudio.map.isMoving()), ...(await designPixelRows(page, mapBox)) }),
+    (r) => !r.moving && r.count > 200 && r.top >= clearRows,
+    15_000,
+  );
+  check(seen.count > 200 && seen.top >= clearRows, `the tower's top is in view after the reframe (first design-colour row ${seen.top} of ${seen.height}, ${seen.count} pixels) (AC-105)`);
+  await page.evaluate(() => {
+    document.querySelector('.legend').style.visibility = '';
+  });
+
+  // Dragging a corner never reframes, even though the result changes.
+  const settledCamera = await camera(page);
+  await page.evaluate(() => {
+    const { dispatch, vertices } = window.__plotStudio;
+    const [lng, lat] = vertices()[2];
+    dispatch({ type: 'moveVertex', index: 2, point: [lng + 0.00005, lat + 0.00005] });
+  });
+  await page.waitForTimeout(1500);
+  const afterDrag = await camera(page);
+  check(
+    Math.abs(afterDrag.zoom - settledCamera.zoom) < 1e-6 && Math.abs(afterDrag.lat - settledCamera.lat) < 1e-9 && Math.abs(afterDrag.lng - settledCamera.lng) < 1e-9,
+    'dragging a plot corner does not move the camera (AC-105)',
+  );
+  await page.context().close();
 }
 
 // AC-90: at 360 x 640 and 390 x 844 the legend never overlaps the map credits box: closed, open, and with the credits opened too.
@@ -1738,8 +1900,10 @@ async function main() {
     await checkShareLink(browser);
     await checkMapFailure(browser);
     await checkTileFailureAfterLoad(browser);
+    await checkTileFailureNotice(browser);
     await checkEngineErrorRecovery(browser);
     await checkTallTowerFraming(browser);
+    await checkReframeAfterWidthChange(browser);
     await checkLegendClearOfCredits(browser);
     await checkPageContainedAndPanelLayout(browser);
 

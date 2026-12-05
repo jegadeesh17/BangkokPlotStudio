@@ -31,6 +31,10 @@ export interface Basemap {
   status(): BasemapStatus;
   /** Calls the listener on every status change; returns an unsubscribe function. */
   onStatus(listener: (status: BasemapStatus) => void): () => void;
+  /** True while tile requests keep failing after the first load (AC-106). */
+  tileNotice(): boolean;
+  /** Calls the listener whenever the tile-failure notice turns on or off; returns an unsubscribe function. */
+  onTileNotice(listener: (visible: boolean) => void): () => void;
   /** Asks for the style (if it never loaded) or the tiles again. Only ever runs when the user asks. */
   retry(): void;
   /** Light grey, mostly transparent buildings so the plot's volumes read first. */
@@ -141,25 +145,85 @@ export interface MapEventSource {
 export interface StatusMachine {
   status(): BasemapStatus;
   onStatus(listener: (status: BasemapStatus) => void): () => void;
+  /** True while the non-blocking "tiles keep failing" notice should show (AC-106). */
+  tileNotice(): boolean;
+  /** Calls the listener whenever the notice turns on or off; returns an unsubscribe function. */
+  onTileNotice(listener: (visible: boolean) => void): () => void;
   /** Used by Retry: back to loading until the map next goes idle. */
   markLoading(): void;
+}
+
+/** How many tile failures within the window raise the notice (AC-106). */
+export const TILE_FAILURE_THRESHOLD = 5;
+/** The sliding window, in milliseconds, in which the failures are counted (AC-106). */
+export const TILE_FAILURE_WINDOW_MS = 10_000;
+
+export interface TileFailureCounter {
+  /** Counts one failed tile request; returns whether the notice should now show. */
+  failure(): boolean;
+  /**
+   * The map went idle. The notice goes away only when no failure came in since the previous idle, so the idle that follows a
+   * burst of failures leaves it up. Returns whether the notice should now show.
+   */
+  idle(): boolean;
+  visible(): boolean;
+}
+
+/**
+ * Counts tile failures in a sliding window and decides when the notice shows (AC-106). Pure apart from the clock: `now` is
+ * `Date.now` by default, so tests drive it with fake timers.
+ */
+export function createTileFailureCounter(now: () => number = Date.now): TileFailureCounter {
+  let failedAt: number[] = [];
+  let failedSinceIdle = false;
+  let visible = false;
+  return {
+    failure() {
+      const t = now();
+      failedAt = failedAt.filter((at) => t - at < TILE_FAILURE_WINDOW_MS);
+      failedAt.push(t);
+      failedSinceIdle = true;
+      if (failedAt.length >= TILE_FAILURE_THRESHOLD) visible = true;
+      return visible;
+    },
+    idle() {
+      if (!failedSinceIdle) {
+        visible = false;
+        failedAt = [];
+      }
+      failedSinceIdle = false;
+      return visible;
+    },
+    visible: () => visible,
+  };
 }
 
 /**
  * Decides when the full-screen map failure shows. A style failure, or any failure before the map first goes idle, is
  * an error. After that first idle, a failed tile (an error event that carries a source id) is logged and ignored, so one
- * bad tile never takes the working map away from the user (AC-87).
+ * bad tile never takes the working map away from the user (AC-87); only when 5 or more fail within 10 s does a non-blocking
+ * notice appear, until the map is next idle with no new failure (AC-106).
  */
-export function createStatusMachine(emitter: MapEventSource): StatusMachine {
+export function createStatusMachine(emitter: MapEventSource, now?: () => number): StatusMachine {
   let status: BasemapStatus = 'loading';
   let hasBeenIdle = false;
   const listeners = new Set<(status: BasemapStatus) => void>();
+  const noticeListeners = new Set<(visible: boolean) => void>();
+  const counter = createTileFailureCounter(now);
+  let noticeShown = false;
   const setStatus = (next: BasemapStatus): void => {
     if (next === status) return;
     status = next;
     for (const listener of [...listeners]) listener(next);
   };
+  const setNotice = (next: boolean): void => {
+    if (next === noticeShown) return;
+    noticeShown = next;
+    for (const listener of [...noticeListeners]) listener(next);
+  };
   emitter.on('idle', () => {
+    // The first idle ends the load; only idles after it count towards clearing the notice.
+    if (hasBeenIdle) setNotice(counter.idle());
     hasBeenIdle = true;
     if (status === 'loading') setStatus('ready');
   });
@@ -168,6 +232,7 @@ export function createStatusMachine(emitter: MapEventSource): StatusMachine {
     if ((event.error as Error | undefined)?.name === 'AbortError') return;
     if (hasBeenIdle && event.sourceId !== undefined) {
       console.warn('Map tile failed to load', event.error);
+      setNotice(counter.failure());
       return;
     }
     console.warn('Map error', event.error);
@@ -178,6 +243,11 @@ export function createStatusMachine(emitter: MapEventSource): StatusMachine {
     onStatus(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+    tileNotice: () => noticeShown,
+    onTileNotice(listener) {
+      noticeListeners.add(listener);
+      return () => noticeListeners.delete(listener);
     },
     markLoading: () => setStatus('loading'),
   };
@@ -286,6 +356,8 @@ export function createBasemap(container: string | HTMLElement): Basemap {
     isStyleReady: () => styleLoaded,
     status: statusMachine.status,
     onStatus: statusMachine.onStatus,
+    tileNotice: statusMachine.tileNotice,
+    onTileNotice: statusMachine.onTileNotice,
     retry,
     setBuildingsFaded(next: boolean) {
       faded = next;

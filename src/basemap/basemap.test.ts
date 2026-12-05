@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BasemapStatus } from './basemap';
 
 // basemap.ts imports MapLibre, which needs a browser. The status logic and the road query are tested here, against a stand-in
@@ -42,7 +42,7 @@ vi.mock('maplibre-gl', () => ({
   },
 }));
 
-const { buildingOutlinesFromFeatures, createBasemap, createStatusMachine, roadLinesFromFeatures } = await import('./basemap');
+const { TILE_FAILURE_THRESHOLD, TILE_FAILURE_WINDOW_MS, buildingOutlinesFromFeatures, createBasemap, createStatusMachine, createTileFailureCounter, roadLinesFromFeatures } = await import('./basemap');
 import type { TileFeature } from './basemap';
 
 type Listener = (event?: { error?: unknown; sourceId?: string }) => void;
@@ -144,6 +144,111 @@ describe('basemap status', () => {
     off();
     map.emit('idle');
     expect(extra).toEqual([]);
+  });
+});
+
+// AC-106: 5 or more tile failures within 10 s after the first load raise a notice; the next idle with no new failure clears it.
+describe('tile failure notice', () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    warn.mockClear();
+  });
+
+  function noticeSetup() {
+    const base = setup();
+    const notices: boolean[] = [];
+    base.machine.onTileNotice((visible) => notices.push(visible));
+    base.map.emit('idle');
+    return { ...base, notices };
+  }
+  const fail = (map: ReturnType<typeof fakeMap>, count: number, gapMs = 0) => {
+    for (let i = 0; i < count; i++) {
+      map.emit('error', tileError());
+      vi.advanceTimersByTime(gapMs);
+    }
+  };
+
+  it('AC-106 shows nothing for a single failure, or for four', () => {
+    const { map, machine, notices } = noticeSetup();
+    fail(map, 1);
+    expect(machine.tileNotice()).toBe(false);
+    fail(map, TILE_FAILURE_THRESHOLD - 2);
+    expect(machine.tileNotice()).toBe(false);
+    expect(notices).toEqual([]);
+    expect(machine.status()).toBe('ready');
+  });
+
+  it('AC-106 shows the notice at the fifth failure within 10 s and keeps the map ready', () => {
+    const { map, machine, notices } = noticeSetup();
+    fail(map, TILE_FAILURE_THRESHOLD, 1000);
+    expect(machine.tileNotice()).toBe(true);
+    expect(notices).toEqual([true]);
+    expect(machine.status()).toBe('ready');
+  });
+
+  it('AC-106 does not count failures that are more than 10 s apart', () => {
+    const { map, machine } = noticeSetup();
+    fail(map, TILE_FAILURE_THRESHOLD, TILE_FAILURE_WINDOW_MS / 2 + 1);
+    expect(machine.tileNotice()).toBe(false);
+  });
+
+  it('AC-106 keeps the notice through the idle that follows the failures and hides it at the next idle with no new failure', () => {
+    const { map, machine, notices } = noticeSetup();
+    fail(map, TILE_FAILURE_THRESHOLD);
+    map.emit('idle');
+    expect(machine.tileNotice()).toBe(true);
+    map.emit('idle');
+    expect(machine.tileNotice()).toBe(false);
+    expect(notices).toEqual([true, false]);
+  });
+
+  it('AC-106 keeps the notice while failures keep coming between idles, and needs 5 fresh failures after it is hidden', () => {
+    const { map, machine } = noticeSetup();
+    fail(map, TILE_FAILURE_THRESHOLD);
+    map.emit('idle');
+    fail(map, 1);
+    map.emit('idle');
+    expect(machine.tileNotice()).toBe(true);
+    map.emit('idle');
+    expect(machine.tileNotice()).toBe(false);
+    fail(map, TILE_FAILURE_THRESHOLD - 1);
+    expect(machine.tileNotice()).toBe(false);
+  });
+
+  it('AC-106 never counts failures before the first idle, which stay the full-screen error', () => {
+    const { map, machine } = setup();
+    map.emit('error', tileError());
+    expect(machine.status()).toBe('error');
+    expect(machine.tileNotice()).toBe(false);
+  });
+
+  it('AC-106 ignores cancelled requests', () => {
+    const { map, machine } = noticeSetup();
+    const abort = new Error('cancelled');
+    abort.name = 'AbortError';
+    for (let i = 0; i < TILE_FAILURE_THRESHOLD * 2; i++) map.emit('error', { error: abort, sourceId: 'openmaptiles' });
+    expect(machine.tileNotice()).toBe(false);
+  });
+
+  it('AC-106 counter counts failures in a sliding 10 s window', () => {
+    let t = 0;
+    const within = createTileFailureCounter(() => t);
+    for (const at of [0, 3000, 6000, 9000]) {
+      t = at;
+      expect(within.failure()).toBe(false);
+    }
+    t = 9999;
+    expect(within.failure()).toBe(true);
+
+    const outside = createTileFailureCounter(() => t);
+    for (const at of [0, 3000, 6000, 9000]) {
+      t = at;
+      outside.failure();
+    }
+    t = 10_000; // the first failure has just left the window
+    expect(outside.failure()).toBe(false);
   });
 });
 
