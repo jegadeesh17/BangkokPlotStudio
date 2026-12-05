@@ -267,7 +267,7 @@ The third release is presentation polish: the rules, envelope, designs and share
 
 - AC-100 Given computed results, When the design tabs are shown, Then they read "A · Mid-rise slab" and "B · Tower", each fits on one line at 1440 px and at 390 px viewport width, and each design card heading keeps the full design name.
 - AC-101 Given a 1440 px wide desktop window and a closed plot, When the plot actions are shown, Then "Recentre on plot", "Copy link" and "Clear plot" sit on one row, and showing "Link copied" does not move "Clear plot".
-- AC-102 Given Design A and the "Floor-area cap" stepper step, When the cap is binding, Then the caption states the floor area removed and that a mid-rise building must stay under 10,000 m², and the Design B caption is unchanged from AC-55.
+- AC-102 Given Design A and the "Floor-area cap" stepper step, When the cap is binding, Then the caption states the floor area removed and names the limit that binds: "a mid-rise building must stay under 10,000 m²" when the mid-rise 10,000 m² limit binds, "an office on a road under 12 m may have at most 5,000 m²" when the office road cap binds, or "the floor area ratio allows at most {x} on this plot" when the floor area ratio binds; and the Design B caption is unchanged from AC-55.
 - AC-103 Given the base map has loaded, When it is shown, Then no shop or point-of-interest icons or labels are visible, while street names and the ย.10-7 outline stay visible.
 
 ### Interaction (J3, J5, J11)
