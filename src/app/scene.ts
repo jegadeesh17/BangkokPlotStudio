@@ -40,6 +40,7 @@ export function buildScene(state: AppState, result: EvaluateResult | null): Scen
     setbackOutline: null,
     envelope: [],
     design: null,
+    openSpace: null,
   };
   const preview = previewOf(state);
   if (preview) scene.preview = preview;
@@ -57,5 +58,6 @@ export function buildScene(state: AppState, result: EvaluateResult | null): Scen
     setbackOutline: regime.envelope.buildable ? regime.envelope.setbackOutline : null,
     envelope: regime.envelope.blocks,
     design: { floors: regime.design.floors, pass: regime.design.pass },
+    openSpace: regime.design.floors.length > 0 ? (regime.design.openSpaceGround ?? null) : null,
   };
 }

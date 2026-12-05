@@ -46,25 +46,25 @@ describe('design verdict', () => {
     });
     expect(designVerdict(design({ pass: false, checklist: [line({}), failing] }), true, 'condominium')).toEqual({
       pass: false,
-      text: 'Design B fails: the road is 8 m wide; a tower needs at least 10 m',
+      text: 'Design B fails: the road is 8 m wide; a tower needs at least 10 m',
     });
   });
 
   // The engine writes one decimal ("6.0 m"); a developer reads "6 m".
   it('drops a trailing .0 from the numbers in the reason', () => {
     const line6 = line({ ruleId: 'tower-access', pass: false, reason: 'The road is 6.0 m wide; a tower needs at least 10 m.' });
-    expect(designVerdict(design({ pass: false, checklist: [line6] }), true, 'condominium').text).toBe('Design B fails: the road is 6 m wide; a tower needs at least 10 m');
+    expect(designVerdict(design({ pass: false, checklist: [line6] }), true, 'condominium').text).toBe('Design B fails: the road is 6 m wide; a tower needs at least 10 m');
     const line65 = line({ pass: false, reason: 'The road is 6.5 m wide.' });
-    expect(designVerdict(design({ pass: false, checklist: [line65] }), true, 'condominium').text).toBe('Design B fails: the road is 6.5 m wide');
+    expect(designVerdict(design({ pass: false, checklist: [line65] }), true, 'condominium').text).toBe('Design B fails: the road is 6.5 m wide');
   });
 
   it('counts the other failing lines', () => {
     const bad = (reason: string) => line({ pass: false, reason });
     expect(designVerdict(design({ pass: false, checklist: [bad('Height is 120 m.'), bad('A.'), bad('B.')] }), true, 'condominium').text).toBe(
-      'Design B fails: height is 120 m (and 2 more checks fail)',
+      'Design B fails: height is 120 m (and 2 more checks fail)',
     );
     expect(designVerdict(design({ pass: false, checklist: [bad('Height is 120 m.'), bad('A.')] }), true, 'condominium').text).toBe(
-      'Design B fails: height is 120 m (and 1 more check fails)',
+      'Design B fails: height is 120 m (and 1 more check fails)',
     );
   });
 

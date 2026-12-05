@@ -20,13 +20,17 @@ const star = plotFromMetres(
   }),
 );
 
+// The what-if lines run the same computation again with the widest road at 10 m and at 12 m, and with the other building type,
+// so each of those is timed here on the 50-vertex plot; every plot below runs for both building types, which covers the type change.
 const plots = [
   { name: '50-vertex star', plot: star, roads: [{ edgeIndex: 0, widthM: 12 }, { edgeIndex: 10, widthM: 8 }] },
+  { name: '50-vertex star, widest road at 10 m', plot: star, roads: [{ edgeIndex: 0, widthM: 10 }, { edgeIndex: 10, widthM: 6 }] },
+  { name: '50-vertex star, widest road at 12 m', plot: star, roads: [{ edgeIndex: 0, widthM: 12 }, { edgeIndex: 10, widthM: 6 }] },
   ...AWKWARD_PLOTS,
 ];
 const types: BuildingType[] = ['condominium', 'office'];
 
-describe('performance (AC-38, AC-92)', () => {
+describe('performance (AC-38, AC-92, AC-123)', () => {
   for (const { name, plot, roads } of plots) {
     for (const buildingType of types) {
       it(`${name}, ${buildingType}: median under ${MEDIAN_BOUND_MS} ms and 90th percentile under ${P90_BOUND_MS} ms over ${TIMED_RUNS} runs after warm-up`, () => {

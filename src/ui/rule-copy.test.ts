@@ -2,7 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { evaluate } from '../rules';
 import type { BuildingType, EvaluateResult, RuleId, RuleLine } from '../rules';
 import { FIXTURE_INPUT } from '../rules/fixture';
+import { EXAMPLES } from '../app/examples';
+import { formatArea, formatMetres, superscriptUnits } from './format';
 import { bindingLimit, floorAreaLimits, openSpaceNeeds, ruleCopy } from './rule-copy';
+import type { BindingLimit } from './rule-copy';
+import { STAGE_IDS, stageCaption } from './stepper';
+import { plotFloorAreaLimit } from './summary';
 
 type Ok = Extract<EvaluateResult, { status: 'ok' }>;
 const N = ' ';
@@ -74,7 +79,7 @@ describe('ruleCopy', () => {
   // An id this file does not know is shown with the engine's own wording, not dropped.
   it('falls back to the engine label and limit for a rule it has no wording for', () => {
     const unknown = { ...line(CONDO, 'far'), id: 'something-new', label: 'Something new', limit: 'At most 3 m2 of it' } as unknown as RuleLine;
-    expect(ruleCopy(unknown)).toEqual({ title: 'Something new', sentence: 'At most 3 m² of it.' });
+    expect(ruleCopy(unknown)).toEqual({ title: 'Something new', sentence: 'At most 3 m² of it.' });
   });
 });
 
@@ -85,14 +90,14 @@ describe('open-space row', () => {
     const checklistValue = (regime: 'A' | 'B') => CONDO.regimes[regime].design.checklist.find((l) => l.ruleId === 'open-space')?.required.value;
     expect(needs).toEqual({ A: checklistValue('A'), B: checklistValue('B') });
     // Design A is smaller, so it is held to the 30% of the plot; Design B's 4% of its floor area is larger.
-    expect(needs!.A).toBeLessThan(needs!.B);
+    expect(needs.A!).toBeLessThan(needs.B!);
   });
 
   it('AC-99 names both designs and the Condominium rule with p = 30', () => {
     const needs = openSpaceNeeds(CONDO)!;
     const { sentence } = ruleCopy(line(CONDO, 'open-space'), needs);
-    expect(sentence).toContain(`Design A needs ${Math.round(needs.A).toLocaleString('en-US')}${N}m²`);
-    expect(sentence).toContain(`Design B needs ${Math.round(needs.B).toLocaleString('en-US')}${N}m²`);
+    expect(sentence).toContain(`Design A needs ${Math.round(needs.A!).toLocaleString('en-US')}${N}m²`);
+    expect(sentence).toContain(`Design B needs ${Math.round(needs.B!).toLocaleString('en-US')}${N}m²`);
     expect(sentence).toMatch(/\(the larger of 30% of the plot and 4% of the floor area\)\.$/);
   });
 
@@ -114,13 +119,23 @@ describe('open-space row', () => {
     expect(sentence).not.toContain('Design A');
   });
 
-  // Invalid input: a design with no open-space line gives no figures rather than a half-filled sentence.
-  it('AC-99 gives no figures when a design has no open-space checklist line', () => {
+  // A design with no floors has no open-space line: the sentence says it needs none, never the engine's raw text.
+  it('AC-99 AC-109 says a design with no open-space checklist line has no floors and needs none', () => {
     const noLine = {
       ...CONDO,
       regimes: { ...CONDO.regimes, B: { ...CONDO.regimes.B, design: { ...CONDO.regimes.B.design, checklist: CONDO.regimes.B.design.checklist.filter((l) => l.ruleId !== 'open-space') } } },
     } as Ok;
-    expect(openSpaceNeeds(noLine)).toBeNull();
+    const needs = openSpaceNeeds(noLine);
+    expect(needs).toEqual({ A: needs.A, B: null });
+    expect(needs.A).toBeGreaterThan(0);
+    expect(ruleCopy(line(CONDO, 'open-space'), needs).sentence).toBe(
+      `Design A needs ${formatArea(needs.A!)}, Design B has no floors and needs none (the larger of 30% of the plot and 4% of the floor area).`,
+    );
+    const neither = { ...noLine, regimes: { ...noLine.regimes, A: { ...noLine.regimes.A, design: { ...noLine.regimes.A.design, checklist: noLine.regimes.A.design.checklist.filter((l) => l.ruleId !== 'open-space') } } } } as Ok;
+    expect(openSpaceNeeds(neither)).toEqual({ A: null, B: null });
+    expect(ruleCopy(line(CONDO, 'open-space'), openSpaceNeeds(neither)).sentence).toBe(
+      'Neither design has floors, so neither needs open space (the larger of 30% of the plot and 4% of the floor area).',
+    );
   });
 });
 
@@ -188,5 +203,119 @@ describe('floorAreaLimits and bindingLimit', () => {
     expect(bindingLimit({ ...limits, farM2: 8000 }, 8000)).toBe('far');
     expect(bindingLimit({ ...limits, farM2: 4800 }, 4800)).toBe('far'); // the ratio is below the cap
     expect(bindingLimit(limits, 7777)).toBeNull();
+  });
+});
+
+describe('rule wording against the real rules engine', () => {
+  const WIDEST_ROAD_WIDTHS_M = [7, 8, 10, 12];
+  const TYPES: BuildingType[] = ['condominium', 'office'];
+
+  interface Case {
+    name: string;
+    buildingType: BuildingType;
+    widestM: number;
+    result: Ok;
+  }
+
+  /** Each example with its widest road set to `widestM`; the other road, if any, keeps its width. */
+  const cases: Case[] = [];
+  for (const example of EXAMPLES) {
+    for (const buildingType of TYPES) {
+      for (const widestM of WIDEST_ROAD_WIDTHS_M) {
+        const widest = example.roads.reduce((best, road) => (road.widthM > best.widthM ? road : best));
+        const roads = example.roads.map((road) => (road === widest ? { ...road, widthM: widestM } : road));
+        const result = evaluate({ plot: example.vertices, roads, buildingType });
+        if (result.status !== 'ok') throw new Error(`${example.id} ${buildingType} ${widestM} m: expected an ok result, got ${result.status}`);
+        cases.push({ name: `${example.label}, ${buildingType}, widest road ${widestM} m`, buildingType, widestM, result });
+      }
+    }
+  }
+
+  /** The engine's own text for every rule line: what the panel keeps behind "Details" and never shows in place of the wording. */
+  const rawTexts = (result: Ok): string[] => result.rules.flatMap((rule) => [rule.limit, superscriptUnits(rule.limit)]);
+  const expectNoRawText = (text: string, result: Ok, where: string): void => {
+    for (const raw of rawTexts(result)) expect(text, where).not.toContain(raw);
+    expect(text, where).not.toMatch(/\bm2\b|×|max\(/);
+  };
+
+  // AC-109: every rule row has its short title and plain sentence, and neither is the engine's line text.
+  it('AC-109 gives every rule row in every case its title and plain sentence, never the engine line text', () => {
+    expect(cases).toHaveLength(24);
+    for (const { name, result } of cases) {
+      const needs = openSpaceNeeds(result);
+      expect(needs, name).not.toBeNull();
+      expect(result.rules.length, name).toBeGreaterThanOrEqual(9);
+      for (const rule of result.rules) {
+        const copy = ruleCopy(rule, needs);
+        const where = `${name}: ${rule.id}`;
+        expect(copy.title.length, where).toBeGreaterThan(0);
+        // The fallback for a rule with no wording is the engine's limit text; reaching it here means a rule lost its copy.
+        expect(copy.sentence, where).not.toBe(`${superscriptUnits(rule.limit)}.`);
+        expect(copy.sentence, where).toMatch(/^[A-Z].*\.$/);
+        expectNoRawText(copy.sentence, result, where);
+        expectNoRawText(copy.title, result, where);
+      }
+    }
+  });
+
+  // AC-109: where a cap binds, the headline reason line names it in words.
+  it('AC-109 names the road cap in the headline reason line wherever it binds, and nowhere else', () => {
+    let capped = 0;
+    for (const { name, buildingType, widestM, result } of cases) {
+      const limits = floorAreaLimits(result.rules);
+      const { m2, reason } = plotFloorAreaLimit(result, buildingType);
+      if (reason === null) {
+        expect(m2, name).toBe(limits.farM2);
+        continue;
+      }
+      capped += 1;
+      expect(buildingType, name).toBe('office');
+      expect(widestM, name).toBeLessThan(limits.roadCap!.minRoadM!);
+      expect(m2, name).toBe(limits.roadCap!.m2);
+      expect(reason, name).toBe(`Office on a road under ${formatMetres(limits.roadCap!.minRoadM!)}: capped at ${formatArea(limits.roadCap!.m2)}`);
+      expectNoRawText(reason, result, name);
+    }
+    // The sweep must reach a binding road cap, or the check above proves nothing.
+    expect(capped).toBeGreaterThan(0);
+  });
+
+  // AC-109: the "Floor-area cap" caption for each design names the limit that binds, in words.
+  it('AC-109 names the binding limit in every Floor-area cap caption, never the engine line text', () => {
+    const named = new Set<BindingLimit>();
+    for (const { name, buildingType, result } of cases) {
+      const limits = floorAreaLimits(result.rules);
+      for (const regime of ['A', 'B'] as const) {
+        const stage = result.regimes[regime].envelope.stages?.find((s) => s.id === 'far-cap');
+        const where = `${name}: Design ${regime}`;
+        if (!stage || stage.groundAreaM2 <= 0 || (stage.removed?.value ?? 0) <= 0 || stage.limitM2 === undefined) continue;
+        const caption = stageCaption(stage, regime, buildingType, limits);
+        expect(caption, where).toMatch(/^Floor-area cap: removes .* of floor area \(.+\)$/);
+        expect(caption, where).toContain(formatArea(stage.limitM2));
+        expectNoRawText(caption, result, where);
+        if (regime === 'B') continue;
+        // Design A has three possible limits, so its caption says which one it is.
+        const binding = bindingLimit(limits, stage.limitM2);
+        expect(binding, where).not.toBeNull();
+        named.add(binding!);
+        if (binding === 'mid-rise') expect(caption, where).toContain('a mid-rise building must stay under');
+        if (binding === 'road-cap') expect(caption, where).toMatch(/on a road under 12.m may have at most/);
+        if (binding === 'far') expect(caption, where).toContain('the floor area ratio allows at most');
+      }
+    }
+    // The sweep reaches the mid-rise ceiling and the office road cap, so both wordings are checked. The floor area ratio never
+    // binds Design A on the examples (its mid-rise ceiling is lower), so that wording is covered by the stepper's own tests.
+    expect([...named].sort()).toEqual(['mid-rise', 'road-cap']);
+  });
+
+  // AC-109: every other step's caption is also free of the engine's line text.
+  it('AC-109 keeps the engine line text out of every step caption', () => {
+    for (const { name, buildingType, result } of cases) {
+      const limits = floorAreaLimits(result.rules);
+      for (const regime of ['A', 'B'] as const) {
+        const stages = result.regimes[regime].envelope.stages ?? [];
+        expect(stages.map((s) => s.id), `${name}: Design ${regime}`).toEqual([...STAGE_IDS]);
+        for (const stage of stages) expectNoRawText(stageCaption(stage, regime, buildingType, limits), result, `${name}: Design ${regime} ${stage.id}`);
+      }
+    }
   });
 });

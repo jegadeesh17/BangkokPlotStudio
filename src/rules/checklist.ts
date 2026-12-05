@@ -23,7 +23,7 @@ import {
   requiredOpenSpaceM2,
   requiredTowerRoadWidthM,
 } from './regulations';
-import type { CheckLine, Design, Floor } from './types';
+import type { CheckLine, Design, Floor, MultiPolygon } from './types';
 import type { LocalPlane } from './geo/local-plane';
 
 /** Tolerance on checked distances and areas: 1 cm, 1 cm2. */
@@ -72,6 +72,8 @@ export function buildDesign(ctx: PlanContext, env: EnvelopeGeometry, draft: Desi
   const footprintAreaM2 = floors.length > 0 ? ctx.ops.area(footprint) : 0;
   const openSpaceM2 = ctx.plotAreaM2 - footprintAreaM2;
   const permeableM2 = PERMEABLE_SHARE * openSpaceM2;
+  // The ground left uncovered, from the same plot and footprint shapes as the area above.
+  const openSpaceGround = floors.length > 0 ? shapeToMultiPolygon(ctx.ops.difference(ctx.plot, footprint), plane) : undefined;
   const heightM = FLOOR_HEIGHT_M * floors.length;
   const checklist: CheckLine[] = [];
 
@@ -95,7 +97,7 @@ export function buildDesign(ctx: PlanContext, env: EnvelopeGeometry, draft: Desi
   const tooSmallForMinFloor = env.buildable && floors.length === 0 && groundArea > 0;
   if (!env.buildable || floors.length === 0) {
     if (!isA) checklist.push(tower);
-    return assemble(draft, plane, { totalFloorAreaM2, footprintAreaM2, openSpaceM2, permeableM2, heightM, checklist, tooSmallForMinFloor });
+    return assemble(draft, plane, { totalFloorAreaM2, footprintAreaM2, openSpaceM2, permeableM2, heightM, checklist, tooSmallForMinFloor, openSpaceGround });
   }
 
   // Setbacks from the plot boundary (road edges are covered by their own lines).
@@ -213,7 +215,7 @@ export function buildDesign(ctx: PlanContext, env: EnvelopeGeometry, draft: Desi
     ...(permeableShare >= PERMEABLE_SHARE * 100 - 1e-9 ? {} : { reason: 'No open space is left to plant.' }),
   });
 
-  return assemble(draft, plane, { totalFloorAreaM2, footprintAreaM2, openSpaceM2, permeableM2, heightM, checklist });
+  return assemble(draft, plane, { totalFloorAreaM2, footprintAreaM2, openSpaceM2, permeableM2, heightM, checklist, openSpaceGround });
 }
 
 /**
@@ -270,6 +272,7 @@ interface Measures {
   heightM: number;
   checklist: CheckLine[];
   tooSmallForMinFloor?: boolean;
+  openSpaceGround?: MultiPolygon;
 }
 
 function assemble(draft: DesignDraft, plane: LocalPlane, m: Measures): Design {
@@ -293,6 +296,7 @@ function assemble(draft: DesignDraft, plane: LocalPlane, m: Measures): Design {
     pass: m.checklist.every((c) => c.pass),
     notes: draft.notes,
     ...(m.tooSmallForMinFloor ? { tooSmallForMinFloor: true } : {}),
+    ...(m.openSpaceGround ? { openSpaceGround: m.openSpaceGround } : {}),
   };
 }
 

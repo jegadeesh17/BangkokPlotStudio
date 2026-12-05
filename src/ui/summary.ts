@@ -11,6 +11,8 @@ type OkResult = Extract<EvaluateResult, { status: 'ok' }>;
 
 export interface SummaryColumn {
   id: Design['id'];
+  /** False when the design has no floors (AC-25, AC-84): the table then shows a dash instead of its figures. */
+  hasFloors: boolean;
   /** "Design A" or "Design B": the short label used in the table header. */
   label: string;
   floorAreaM2: number;
@@ -44,6 +46,7 @@ function column(design: Design, buildable: boolean, buildingType: BuildingType, 
   const reason = verdict.pass ? '' : capitalise(superscriptUnits(verdict.text.replace(VERDICT_PREFIX, '')));
   return {
     id: design.id,
+    hasFloors: design.floors.length > 0,
     label: `Design ${design.id}`,
     floorAreaM2: design.totalFloorAreaM2,
     percentOfLimit: allowedM2 !== null && allowedM2 > 0 ? Math.round((design.totalFloorAreaM2 / allowedM2) * 100) : null,
@@ -53,6 +56,23 @@ function column(design: Design, buildable: boolean, buildingType: BuildingType, 
     pass: verdict.pass,
     reason,
   };
+}
+
+/** What the table shows in place of a figure that a design with no floors does not have (an en dash). */
+const NO_FIGURE = '–';
+
+/**
+ * The figures on a design card, in order. A design with no floors has no floor area, height or footprint to report, so those
+ * read as an en dash, as in the summary table (AC-107). Its open space is real ground, so it stays a figure.
+ */
+export function designFacts(design: Design): [string, string][] {
+  const has = design.floors.length > 0;
+  return [
+    ['Floor area', has ? formatArea(design.totalFloorAreaM2) : NO_FIGURE],
+    ['Height', has ? formatMetres(design.heightM) : NO_FIGURE],
+    ['Footprint', has ? formatArea(design.footprintAreaM2) : NO_FIGURE],
+    ['Open space', formatArea(design.openSpaceM2)],
+  ];
 }
 
 const TYPE_LABELS: Record<BuildingType, string> = { condominium: 'Condominium', office: 'Office' };
@@ -97,12 +117,41 @@ function badge(pass: boolean): HTMLElement {
   return h('span', { class: `badge ${pass ? 'pass' : 'fail'}` }, pass ? 'Pass' : 'Fail');
 }
 
-export function buildSummary(result: OkResult, buildingType: BuildingType): HTMLElement {
+/** The what-if list. `pending` marks lines that belong to an earlier input while new ones are worked out. */
+function whatIfList(lines: readonly string[], pending: boolean): HTMLElement {
+  return h(
+    'ul',
+    {
+      class: 'what-if',
+      'aria-label': 'What a wider road or the other building type would change',
+      hidden: lines.length === 0,
+      'aria-busy': pending && lines.length > 0 ? 'true' : undefined,
+      'data-lines': lines.join('\n'),
+    },
+    ...lines.map((line) => h('li', {}, line)),
+  );
+}
+
+/**
+ * Puts the what-if lines into the list `buildSummary` made, and nothing else, so the rest of the panel (the road-width boxes
+ * above all) is left alone. The same lines again leave the elements as they are, so a screen reader is not read them twice.
+ */
+export function fillWhatIf(list: HTMLElement, lines: readonly string[], pending: boolean): void {
+  const fresh = whatIfList(lines, pending);
+  list.hidden = fresh.hidden;
+  if (fresh.hasAttribute('aria-busy')) list.setAttribute('aria-busy', 'true');
+  else list.removeAttribute('aria-busy');
+  if (list.getAttribute('data-lines') === fresh.getAttribute('data-lines')) return;
+  list.setAttribute('data-lines', fresh.getAttribute('data-lines') ?? '');
+  list.replaceChildren(...fresh.children);
+}
+
+export function buildSummary(result: OkResult, buildingType: BuildingType, whatIf: { lines: readonly string[]; pending: boolean } = { lines: [], pending: false }): HTMLElement {
   const model = summaryModel(result, buildingType);
   const [a, b] = model.columns;
   const cells = (render: (c: SummaryColumn) => HTMLElement): HTMLElement[] => model.columns.map(render);
   const row = (name: string, render: (c: SummaryColumn) => HTMLElement): HTMLElement => h('tr', {}, h('th', { scope: 'row' }, name), ...cells(render));
-  const plain = (text: (c: SummaryColumn) => string) => (c: SummaryColumn) => h('td', { class: 'num' }, text(c));
+  const plain = (text: (c: SummaryColumn) => string) => (c: SummaryColumn) => h('td', { class: 'num' }, c.hasFloors ? text(c) : NO_FIGURE);
 
   return h(
     'section',
@@ -120,7 +169,9 @@ export function buildSummary(result: OkResult, buildingType: BuildingType): HTML
         'tbody',
         {},
         row('Floor area', (c) =>
-          h('td', { class: 'num' }, h('span', { class: 'summary-value' }, formatArea(c.floorAreaM2)), c.percentOfLimit !== null && h('span', { class: 'summary-share' }, `${c.percentOfLimit}% of the limit`)),
+          c.hasFloors
+            ? h('td', { class: 'num' }, h('span', { class: 'summary-value' }, formatArea(c.floorAreaM2)), c.percentOfLimit !== null && h('span', { class: 'summary-share' }, `${c.percentOfLimit}% of the limit`))
+            : h('td', { class: 'num' }, NO_FIGURE),
         ),
         row('Floors', plain((c) => String(c.floors))),
         row('Height', plain((c) => formatMetres(c.heightM))),
@@ -128,5 +179,7 @@ export function buildSummary(result: OkResult, buildingType: BuildingType): HTML
         row('Result', (c) => h('td', {}, badge(c.pass), !c.pass && c.reason !== '' && h('span', { class: 'summary-reason' }, c.reason))),
       ),
     ),
+    // Below the table, not between the headline and the table, so the figures stay in view without scrolling (AC-96).
+    whatIfList(whatIf.lines, whatIf.pending),
   );
 }

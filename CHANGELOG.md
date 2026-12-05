@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - "What you can build" summary at the top of the results: the allowed floor area and a Design A / Design B table (floor area and its share of the limit, floors, height, footprint, pass or fail with the reason).
 - Plain-language rule rows, with the legal formula and source in a "Details" disclosure; the open-space row states each design's own requirement.
 - A small notice when map tiles keep failing after the map has loaded.
+- Road-width slider beside each width box, from 3 to 30 m in 0.5 m steps, with marks at 10 m (tower) and 12 m (office over 5,000 m²).
+- "What if" lines under the results: what a wider road (10 m or 12 m) or the other building type would allow on the same plot, worked out by re-running the rules engine once input settles (ADR-0032).
+- Open space drawn on the map: the ground the selected design leaves uncovered, with a legend entry (ADR-0031).
 
 ### Changed
 
@@ -41,6 +44,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The camera reframes the plot shortly after a road-width change makes the tallest design grow or shrink by 3 m or more.
 - Shorter design tab labels ("A · Mid-rise slab", "B · Tower"), the plot actions on one row on desktop, and clearer wording for the mid-rise floor-area limit in the rule stepper.
 - Shop and point-of-interest icons are hidden on the base map; street names stay.
+- A design with no floors shows "–" for floor area, floors, height and footprint in the summary and its card, instead of zeros.
+- Open rule details close when a share link loads a different plot.
+- Numbers and their units no longer wrap onto separate lines.
 
 ### Fixed
 
@@ -55,3 +61,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Road rows stay editable while the rules engine shows an error, and a failing input is not recomputed again and again.
 - Opening a shared link no longer adds a suggested road edge the link did not have; a damaged link shows a clear message.
 - The page can no longer be scrolled past the panel into a blank area.
+- The open-space rule row on a plot where one design cannot be built shows a plain sentence instead of the raw formula.

@@ -67,7 +67,10 @@ export function formatRequirement(comparator: '<' | '<=' | '>=', value: number, 
   return `${COMPARATOR_TEXT[comparator]} ${formatValue(value, unit)}`;
 }
 
-/** Engine messages and rule text write the unit as "m2"; show it as m². */
+/**
+ * Engine messages and rule text write the unit as "m2" and put a plain space between a number and its unit. Show the unit as m²,
+ * and keep a number and its metre, square-metre or cubic-metre unit on one line.
+ */
 export function superscriptUnits(text: string): string {
-  return text.replace(/\bm2\b/g, 'm²');
+  return text.replace(/\bm2\b/g, 'm²').replace(/(\d) (m[²³]?)(?![\p{L}\d])/gu, `$1${NBSP}$2`);
 }

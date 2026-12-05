@@ -5,6 +5,7 @@ import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import './style.css';
 import { createReframeDebounce, frameTarget } from './app/camera';
 import { exampleSiteProblems, findExample } from './app/examples';
+import { toEvaluateInput } from './app/input';
 import { paddedBounds, watchPlotClose } from './app/road-suggestion';
 import { createScheduler } from './app/scheduler';
 import type { Frame } from './app/scheduler';
@@ -13,6 +14,7 @@ import { bindShareLink, decodeShareHash, linkFailedMessage } from './app/share-l
 import type { AddressBar } from './app/share-link';
 import { createStore } from './app/store';
 import type { AppAction } from './app/store';
+import { createWhatIfRunner } from './app/what-if';
 import { createBasemap } from './basemap/basemap';
 import { bindPointer } from './editor/bind-pointer';
 import type { EditorState } from './editor/editor-reducer';
@@ -108,6 +110,9 @@ const panel = createPanel(panelRoot, store.dispatch, {
   onCopyLink: () => navigator.clipboard.writeText(shareLink.flush()),
 });
 
+// What a wider road or the other building type would allow: the rules engine runs again on the settled input, never inside a frame.
+const whatIf = createWhatIfRunner({ evaluate, onResult: (set) => panel.renderWhatIf(set) });
+
 // When a plot closes with no road chosen, suggest the edge that runs along a mapped road. Runs under ?test too, so the browser
 // check sees the real behaviour. The width is never filled in: the user types it.
 watchPlotClose(store, basemap.roadLines);
@@ -146,6 +151,7 @@ const scheduler = createScheduler({
     latestFrame = frame;
     renderer.render(buildScene(frame.state, frame.result));
     panel.render(frame);
+    whatIf.update(frame.result?.status === 'ok' ? toEvaluateInput(frame.state) : null);
     const { closed, vertices, roads } = frame.state.editor;
     // Frame the plot when it closes, and again when its road width is first accepted, because the tallest design only exists then.
     const hasWidth = closed && roads.some((r) => r.widthM !== null);
@@ -180,6 +186,8 @@ function openLink(hash: string): void {
   const decoded = decodeShareHash(hash, evaluate);
   if (decoded.ok) {
     frameOnNextFrame = true;
+    // The new plot's results start with every rule Details closed, as after clearing the plot or loading an example (AC-108).
+    panel.closeRuleDetails();
     const { vertices, roads, buildingType } = decoded.state;
     store.dispatch({ type: 'loadPlot', vertices, roads, buildingType });
     return;

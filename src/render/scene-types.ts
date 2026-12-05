@@ -30,6 +30,8 @@ export interface Scene {
   envelope: EnvelopeBlock[];
   /** Shown design only, solid. */
   design: { floors: Floor[]; pass: boolean } | null;
+  /** Ground the shown design leaves uncovered (plot minus its ground-floor footprint); null whenever the design itself is not drawn. */
+  openSpace?: MultiPolygon | null;
   /** Present only while drawing and the pointer is on the map. */
   preview?: ScenePreview | null;
 }

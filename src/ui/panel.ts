@@ -2,20 +2,29 @@
 // Built with plain DOM. Each section is rebuilt only when what it shows changes, so typing in the road-width box is never interrupted.
 import { EXAMPLES, findExample } from '../app/examples';
 import type { ExamplePlot } from '../app/examples';
+import type { WhatIfSet } from '../app/what-if';
 import type { AppAction, AppState, Regime } from '../app/store';
 import type { Frame } from '../app/scheduler';
 import { MAX_VERTICES } from '../editor/editor-reducer';
 import type { BuildingType, CheckLine, Design, EnvelopeStageId, EvaluateResult, Issue, RuleId, RuleLine } from '../rules';
 import { drawingHintVisible, h } from './dom';
 import type { Child } from './dom';
-import { formatArea, formatLength, formatMetres, formatRequirement, formatThaiArea, formatValue, superscriptUnits } from './format';
+import { formatArea, formatLength, formatRequirement, formatThaiArea, formatValue, superscriptUnits } from './format';
 import { floorAreaLimits, openSpaceNeeds, ruleCopy } from './rule-copy';
 import { STAGE_IDS, STAGE_LABELS, stageCaption } from './stepper';
-import { buildSummary } from './summary';
+import { buildSummary, designFacts, fillWhatIf } from './summary';
 import { designLabel, designVerdict, tooSmallMessage } from './verdict';
+import { linesAfterResultChange, whatIfLines } from './what-if-lines';
 
 export interface Panel {
   render(frame: Frame): void;
+  /** Closes every rule "Details" disclosure the user has opened: a new plot starts with all of them closed (AC-108). */
+  closeRuleDetails(): void;
+  /**
+   * Shows the what-if lines for the result now on screen, or none for null. Only the list under the summary table changes, so
+   * the road-width boxes are not rebuilt and typing in one keeps its focus.
+   */
+  renderWhatIf(set: WhatIfSet | null): void;
 }
 
 type Dispatch = (action: AppAction) => void;
@@ -49,7 +58,18 @@ interface RoadRow {
   suggestedTag: HTMLElement;
   hint: HTMLElement;
   input: HTMLInputElement;
+  slider: HTMLInputElement;
   error: HTMLElement;
+}
+
+/** The road-width slider spans every rule threshold from the 6 m band to 20 m; any width the width rule accepts can still be typed. */
+export const ROAD_SLIDER = { min: 3, max: 30, step: 0.5 } as const;
+
+/** Where the slider sits for a road's last valid width: the nearest step, held at the ends for a width outside the range. */
+export function roadSliderValue(widthM: number | null): number {
+  if (widthM === null) return ROAD_SLIDER.min;
+  const stepped = Math.round(widthM / ROAD_SLIDER.step) * ROAD_SLIDER.step;
+  return Math.min(ROAD_SLIDER.max, Math.max(ROAD_SLIDER.min, stepped));
 }
 
 export function createPanel(root: HTMLElement, dispatch: Dispatch, options: PanelOptions): Panel {
@@ -165,10 +185,12 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
       if (stage) dispatch({ type: 'showStage', stage });
     }
   });
+  // The box and the slider dispatch the same action: the slider's value goes in as the text a user would have typed.
   root.addEventListener('input', (event) => {
     const input = event.target as HTMLInputElement;
-    if (input.dataset.roadEdge === undefined) return;
-    dispatch({ type: 'setRoadWidthText', edgeIndex: Number(input.dataset.roadEdge), text: input.value });
+    const edge = input.dataset.roadEdge ?? input.dataset.roadSlider;
+    if (edge === undefined) return;
+    dispatch({ type: 'setRoadWidthText', edgeIndex: Number(edge), text: input.value });
   });
 
   const rows = new Map<number, RoadRow>();
@@ -178,6 +200,9 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
   let lastResult: EvaluateResult | null | undefined;
   let lastShown: Regime | undefined;
   let designsView: DesignsView | null = null;
+  // The what-if lines on screen. After a plot or road-width change they stay, marked as pending, until lines for the new result arrive; after a building-type change they are cleared.
+  let whatIf: { lines: string[]; pending: boolean } = { lines: [], pending: false };
+  let shownOk: { result: Extract<EvaluateResult, { status: 'ok' }>; buildingType: BuildingType } | null = null;
 
   function renderStep(state: AppState, result: EvaluateResult | null, error: string | null): void {
     const { vertices, closed, roads } = state.editor;
@@ -288,9 +313,19 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
       row.error.textContent = road.error ?? '';
       row.error.hidden = road.error === null;
       row.input.setAttribute('aria-invalid', road.error === null ? 'false' : 'true');
+      // The slider follows the last valid width and is updated in place, so a keystroke in the box never rebuilds the row.
+      const position = roadSliderValue(road.widthM);
+      if (row.slider.valueAsNumber !== position) row.slider.value = String(position);
+      row.slider.setAttribute('aria-label', `Width of ${row.title.textContent}`);
+      row.slider.setAttribute('aria-valuetext', road.widthM === null ? 'No width entered' : formatLength(road.widthM));
       // A box that still needs a width takes focus; a loaded example already has its widths, so focus stays where the user clicked.
       if (created && road.widthM === null) row.input.focus();
     });
+  }
+
+  // The title the road row for a plot edge shows ("Road 1"), so a what-if line names the road the way the list does.
+  function roadTitle(edgeIndex: number): string | undefined {
+    return rows.get(edgeIndex)?.title.textContent ?? undefined;
   }
 
   function renderResults(state: AppState, result: EvaluateResult | null): void {
@@ -305,6 +340,10 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
     lastResult = result;
     lastShown = state.shown;
     designsView = null;
+    const earlierType = shownOk?.buildingType ?? null;
+    shownOk = result?.status === 'ok' ? { result, buildingType: state.buildingType } : null;
+    // With no ok result there is nothing to compare; otherwise the earlier lines stay dimmed or are cleared (see linesAfterResultChange).
+    whatIf = shownOk === null ? { lines: [], pending: false } : linesAfterResultChange(whatIf.lines, earlierType, state.buildingType);
     if (!result || result.status === 'invalid') {
       resultsEl.replaceChildren();
       return;
@@ -312,7 +351,7 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
     const children: Node[] = [];
     if (result.status === 'ok') {
       // The summary comes first: the answer a developer opened the tool for, before the designs and the rules behind it (AC-94).
-      children.push(buildSummary(result, state.buildingType));
+      children.push(buildSummary(result, state.buildingType, whatIf));
       const section = designsSection(result, state.buildingType, stepper.el);
       designsView = section.view;
       children.push(section.el);
@@ -343,6 +382,16 @@ export function createPanel(root: HTMLElement, dispatch: Dispatch, options: Pane
   }
 
   return {
+    closeRuleDetails() {
+      openRules.clear();
+      // The results stay as they are when the new plot gives the same ones, so close what is on screen as well.
+      for (const details of root.querySelectorAll<HTMLDetailsElement>('details.rule-details[open]')) details.open = false;
+    },
+    renderWhatIf(set) {
+      whatIf = { lines: set === null || shownOk === null ? [] : whatIfLines(shownOk.result, set, shownOk.buildingType, roadTitle), pending: false };
+      const list = resultsEl.querySelector<HTMLElement>('.what-if');
+      if (list) fillWhatIf(list, whatIf.lines, whatIf.pending);
+    },
     render({ state, result, error }) {
       syncBuildingType(state.buildingType);
       renderStep(state, result, error);
@@ -467,6 +516,29 @@ function createRoadRow(edgeIndex: number): RoadRow {
     'data-road-edge': String(edgeIndex),
     'aria-describedby': `${id}-error`,
   });
+  const slider = h('input', {
+    type: 'range',
+    min: String(ROAD_SLIDER.min),
+    max: String(ROAD_SLIDER.max),
+    step: String(ROAD_SLIDER.step),
+    value: String(ROAD_SLIDER.min),
+    list: `${id}-marks`,
+    'data-road-slider': String(edgeIndex),
+    'aria-describedby': `${id}-slider-marks`,
+  });
+  // The marks sit at the thresholds the rules turn on. Each label is placed by its value in CSS, on the same scale as the track.
+  const marks = h(
+    'div',
+    { class: 'road-marks', id: `${id}-slider-marks` },
+    h('span', { class: 'road-mark', 'data-mark': '10' }, '10 m · tower'),
+    h('span', { class: 'road-mark', 'data-mark': '12' }, '12 m · office over 5,000 m²'),
+  );
+  const markList = h(
+    'datalist',
+    { id: `${id}-marks` },
+    h('option', { value: '10', label: '10 m · tower' }),
+    h('option', { value: '12', label: '12 m · office over 5,000 m²' }),
+  );
   const error = h('p', { class: 'field-error', id: `${id}-error`, role: 'alert', hidden: true });
   const el = h(
     'div',
@@ -479,9 +551,10 @@ function createRoadRow(edgeIndex: number): RoadRow {
       h('div', { class: 'input-unit' }, input, h('span', { class: 'unit', 'aria-hidden': 'true' }, 'm')),
       h('button', { type: 'button', class: 'btn quiet', 'data-action': 'remove-road', 'data-edge': String(edgeIndex) }, 'Remove'),
     ),
+    h('div', { class: 'road-slider' }, slider, markList, marks),
     error,
   );
-  return { el, title, suggestedTag, hint, input, error };
+  return { el, title, suggestedTag, hint, input, slider, error };
 }
 
 // A rule that depends on the road shows no figure until a width is entered; say what is missing instead of a bare dash.
@@ -572,12 +645,7 @@ function designsSection(result: Extract<EvaluateResult, { status: 'ok' }>, build
 }
 
 function designCard(design: Design, buildable: boolean, buildingType: BuildingType): HTMLElement {
-  const stats: [string, string][] = [
-    ['Floor area', formatArea(design.totalFloorAreaM2)],
-    ['Height', formatMetres(design.heightM)],
-    ['Footprint', formatArea(design.footprintAreaM2)],
-    ['Open space', formatArea(design.openSpaceM2)],
-  ];
+  const stats = designFacts(design);
   return h(
     'article',
     { class: 'design', 'aria-labelledby': `design-${design.id}` },
