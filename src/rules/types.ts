@@ -134,6 +134,8 @@ export interface Design {
   checklist: CheckLine[];
   pass: boolean;
   notes: string[]; // e.g. "road width capped floor area at 30,000 m²"
+  /** The plot minus the ground-floor footprint (the ground left uncovered); absent when the design has no floors. */
+  openSpaceGround?: MultiPolygon;
   /** Set when there is buildable area after the setbacks but no floor of at least 400 m² fits (the design has no floors). */
   tooSmallForMinFloor?: boolean;
 }
